@@ -131,10 +131,29 @@ function onEndPage() {
 	clearLogs();
 }
 
+// the keys are listened to only while a save can be cancelled, not on every page before it is saved
 function setCancelSaveShortcut(cancelSave) {
 	const bootstrap = globalThis.singlefileBootstrap;
 	if (bootstrap) {
 		bootstrap.cancelSave = cancelSave;
+	}
+	if (cancelSave) {
+		addEventListener("keydown", cancelSaveKeyListener, true);
+		addEventListener("keyup", cancelSaveKeyListener, true);
+	} else {
+		removeEventListener("keydown", cancelSaveKeyListener, true);
+		removeEventListener("keyup", cancelSaveKeyListener, true);
+	}
+}
+
+function cancelSaveKeyListener(event) {
+	const bootstrap = globalThis.singlefileBootstrap;
+	if (event.key == "Escape" && bootstrap && bootstrap.cancelSave) {
+		event.preventDefault();
+		event.stopPropagation();
+		if (event.type == "keyup") {
+			bootstrap.cancelSave();
+		}
 	}
 }
 
