@@ -1,0 +1,924 @@
+From fa3562df133e306e1ec57f43e387db5ca536c4ff Mon Sep 17 00:00:00 2001
+From: Ivan Kozik <ivan@ludios.org>
+Date: Sun, 11 Oct 2026 07:40:37 +0000
+Subject: [PATCH 1/2] stop observing the document before a capture
+
+Every frame of every page had a MutationObserver on its document from
+document_start, in the page world and three times in the extension's
+world (hooks, frame tree, user script handler), plus three more in the
+top window for the bootstrap bundle. They only served to add back the
+listeners that document.open() removes.
+
+The page world now adds its listeners back after the calls that can
+reopen the document: open(), and write() or writeln() when they replace
+the root element. The fonts and the worklets created by the page are
+recorded in the page world instead of being sent one event at a time to
+the extension's world, which asks for them when a capture needs them, so
+that world keeps no listener a capture depends on. A binary font source
+is copied when the face is created and encoded in base64 only when it is
+asked for, and a typed array source is now supported.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/helper.js                                |   7 -
+ .../frame-tree/content/content-frame-tree.js  |   5 +-
+ .../hooks/content/content-hooks-frames-web.js | 120 ++++++++--
+ .../hooks/content/content-hooks-frames.js     |  82 +++----
+ test/capture/content-scripts-load.js          |  32 +++
+ test/capture/dom.js                           |  14 +-
+ test/sfz-harness/document-open-hook.js        | 213 ++++++++++++++++++
+ test/sfz-harness/font-face-hook.js            | 162 +++++++++----
+ 8 files changed, 496 insertions(+), 139 deletions(-)
+ create mode 100644 test/capture/content-scripts-load.js
+ create mode 100644 test/sfz-harness/document-open-hook.js
+
+diff --git a/core/helper.js b/core/helper.js
+index 0ea0e15..3c47626 100644
+--- a/core/helper.js
++++ b/core/helper.js
+@@ -136,7 +136,6 @@ const crypto = globalThis.crypto;
+ const TextEncoder = globalThis.TextEncoder;
+ const Blob = globalThis.Blob;
+ const CustomEvent = globalThis.CustomEvent;
+-const MutationObserver = globalThis.MutationObserver;
+ const URL = globalThis.URL;
+ const DOMParser = globalThis.DOMParser;
+ const Uint8Array = globalThis.Uint8Array;
+@@ -241,14 +240,8 @@ function getPosterDataURI(canvasElement) {
+ 	}
+ }
+ 
+-let userScriptHandlerObserver;
+-
+ function initUserScriptHandler() {
+ 	addEventListener(ON_INIT_USERSCRIPT_EVENT, onInitUserScript);
+-	if (!userScriptHandlerObserver) {
+-		userScriptHandlerObserver = new MutationObserver(initUserScriptHandler);
+-		userScriptHandlerObserver.observe(globalThis.document, { childList: true });
+-	}
+ }
+ 
+ function onInitUserScript({ detail }) {
+diff --git a/processors/frame-tree/content/content-frame-tree.js b/processors/frame-tree/content/content-frame-tree.js
+index 8173965..6490a68 100644
+--- a/processors/frame-tree/content/content-frame-tree.js
++++ b/processors/frame-tree/content/content-frame-tree.js
+@@ -64,7 +64,6 @@ const top = globalThis.top;
+ const MessageChannel = globalThis.MessageChannel;
+ const document = globalThis.document;
+ const JSON = globalThis.JSON;
+-const MutationObserver = globalThis.MutationObserver;
+ const DOMParser = globalThis.DOMParser;
+ 
+ let sessions = globalThis.sessions;
+@@ -87,9 +86,11 @@ if (TOP_WINDOW) {
+ 		});
+ 	}
+ }
++// document.open() removes these listeners, and the document is not observed until a capture to add
++// them back: a frame whose document is reopened by its parent has the origin of its parent, which
++// reads it directly, and the frame scripts injected when the page is saved add them back otherwise
+ init();
+ initUserScriptHandler();
+-new MutationObserver(init).observe(document, { childList: true });
+ 
+ export {
+ 	getAsync,
+diff --git a/processors/hooks/content/content-hooks-frames-web.js b/processors/hooks/content/content-hooks-frames-web.js
+index b35189b..2f9030c 100644
+--- a/processors/hooks/content/content-hooks-frames-web.js
++++ b/processors/hooks/content/content-hooks-frames-web.js
+@@ -45,11 +45,12 @@
+ 	const GET_ADOPTED_STYLESHEETS_REQUEST_EVENT = "single-file-request-get-adopted-stylesheets";
+ 	const UNREGISTER_GET_ADOPTED_STYLESHEETS_REQUEST_EVENT = "single-file-unregister-request-get-adopted-stylesheets";
+ 	const GET_ADOPTED_STYLESHEETS_RESPONSE_EVENT = "single-file-response-get-adopted-stylesheets";
+-	const NEW_FONT_FACE_EVENT = "single-file-new-font-face";
+-	const DELETE_FONT_EVENT = "single-file-delete-font";
+-	const CLEAR_FONTS_EVENT = "single-file-clear-fonts";
+-	const NEW_WORKLET_EVENT = "single-file-new-worklet";
++	const GET_FONTS_REQUEST_EVENT = "single-file-request-get-fonts";
++	const GET_FONTS_RESPONSE_EVENT = "single-file-response-get-fonts";
++	const GET_WORKLETS_REQUEST_EVENT = "single-file-request-get-worklets";
++	const GET_WORKLETS_RESPONSE_EVENT = "single-file-response-get-worklets";
+ 	const BOOTSTRAP_EVENT = "single-file-bootstrap";
++	const DOCUMENT_OPEN_METHOD_NAMES = ["open", "write", "writeln"];
+ 	const FONT_STYLE_PROPERTIES = {
+ 		family: "font-family",
+ 		ascentOverride: "ascent-override",
+@@ -88,19 +89,21 @@
+ 	const Uint8Array = globalThis.Uint8Array;
+ 	const btoa = globalThis.btoa;
+ 	const JSON = globalThis.JSON;
+-	const MutationObserver = globalThis.MutationObserver;
+ 	const URL = globalThis.URL;
+ 	const CSSStyleSheet = globalThis.CSSStyleSheet;
++	const ArrayBuffer = globalThis.ArrayBuffer;
+ 
+ 	const observers = new Map();
+ 	const observedElements = new Map();
++	const fontFaces = new Map();
++	const worklets = new Map();
+ 
+ 	let dispatchScrollEvent;
+ 	let adoptedStylesheetsData = new WeakMap();
+ 	const shadowRootsData = new WeakMap();
+ 
+ 	init();
+-	new MutationObserver(init).observe(document, { childList: true });
++	hookDocumentOpen();
+ 
+ 	function init() {
+ 		document.addEventListener(LOAD_DEFERRED_CONTENT_START_EVENT, onLoadDeferredContentStart);
+@@ -118,9 +121,42 @@
+ 		document.addEventListener(FETCH_SUPPORTED_REQUEST_EVENT, onFetchSupportedRequest);
+ 		document.addEventListener(FETCH_REQUEST_EVENT, onFetchRequest);
+ 		document.addEventListener(GET_ADOPTED_STYLESHEETS_REQUEST_EVENT, getAdoptedStylesheetsListener);
++		document.addEventListener(GET_FONTS_REQUEST_EVENT, onGetFontsRequest);
++		document.addEventListener(GET_WORKLETS_REQUEST_EVENT, onGetWorkletsRequest);
+ 		document.addEventListener(BOOTSTRAP_EVENT, onBootstrap);
+ 	}
+ 
++	// opening a document removes every listener of the document and of the window. open() always
++	// does it, and write() and writeln() do it when they are called on a document whose parsing has
++	// ended, which replaces its root element, so the listeners are added back after these calls
++	// rather than by observing the document until a capture needs them
++	function hookDocumentOpen() {
++		DOCUMENT_OPEN_METHOD_NAMES.forEach(methodName => {
++			let prototype = Object.getPrototypeOf(document);
++			while (prototype && !Object.prototype.hasOwnProperty.call(prototype, methodName)) {
++				prototype = Object.getPrototypeOf(prototype);
++			}
++			const method = prototype && prototype[methodName];
++			if (typeof method == "function") {
++				prototype[methodName] = function () {
++					try {
++						const documentElement = this.documentElement;
++						const result = method.apply(this, arguments);
++						if (this == document && (methodName == "open" || this.documentElement != documentElement)) {
++							init();
++						}
++						return result;
++					} catch (error) {
++						error.stack = error.message + "\n" + "    \n" + error.stack.trim().split("\n").slice(-1).join("\n");
++						throw error;
++					}
++				};
++				prototype[methodName].toString = function () { return "function " + methodName + "() { [native code] }"; };
++				setFunctionName(prototype[methodName], methodName);
++			}
++		});
++	}
++
+ 	function onLoadDeferredContentStart(event) {
+ 		loadDeferredContentStart(false, getMinZoomFactor(event));
+ 	}
+@@ -407,7 +443,7 @@
+ 				const result = addModule.apply(globalThis.CSS.paintWorklet, arguments);
+ 				const options = arguments[1];
+ 				moduleURL = new URL(moduleURL, document.baseURI).href;
+-				document.dispatchEvent(new CustomEvent(NEW_WORKLET_EVENT, { detail: { moduleURL, options } }));
++				worklets.set(moduleURL, { moduleURL, options });
+ 				return result;
+ 			} catch (error) {
+ 				error.stack = error.message + "\n" + "    \n" + error.stack.trim().split("\n").slice(-1).join("\n");
+@@ -426,7 +462,7 @@
+ 					return origFontFace();
+ 				}
+ 				const fontFace = new origFontFace(family, source, ...args);
+-				getDetailObject(fontFace, source).then(detail => document.dispatchEvent(new CustomEvent(NEW_FONT_FACE_EVENT, { detail })));
++				addFontFace(fontFace, source);
+ 				return fontFace;
+ 			} catch (error) {
+ 				error.stack = error.message + "\n" + "    \n" + error.stack.trim().split("\n").slice(-1).join("\n");
+@@ -439,8 +475,9 @@
+ 		const deleteFont = document.fonts.delete;
+ 		document.fonts.delete = function (fontFace) {
+ 			try {
+-				getDetailObject(fontFace).then(detail => document.dispatchEvent(new CustomEvent(DELETE_FONT_EVENT, { detail })));
+-				return deleteFont.call(document.fonts, fontFace);
++				const result = deleteFont.call(document.fonts, fontFace);
++				fontFaces.delete(JSON.stringify(getFontDescriptors(fontFace)));
++				return result;
+ 			} catch (error) {
+ 				error.stack = error.message + "\n" + "    \n" + error.stack.trim().split("\n").slice(-1).join("\n");
+ 				throw error;
+@@ -451,7 +488,7 @@
+ 		const clearFonts = document.fonts.clear;
+ 		document.fonts.clear = function () {
+ 			try {
+-				document.dispatchEvent(new CustomEvent(CLEAR_FONTS_EVENT));
++				fontFaces.clear();
+ 				return clearFonts.call(document.fonts);
+ 			} catch (error) {
+ 				error.stack = error.message + "\n" + "    \n" + error.stack.trim().split("\n").slice(-1).join("\n");
+@@ -620,24 +657,61 @@
+ 		event.currentTarget.removeEventListener(GET_ADOPTED_STYLESHEETS_REQUEST_EVENT, getAdoptedStylesheetsListener, { capture: true });
+ 	}
+ 
+-	async function getDetailObject(fontFace, src) {
+-		const detail = {};
++	function onGetFontsRequest() {
++		const fontsData = Array.from(fontFaces.values()).map(fontData => {
++			if (fontData.source instanceof Uint8Array) {
++				fontData.source = "url(data:application/octet-stream;base64," + getBase64(fontData.source) + ")";
++			}
++			return Object.assign({}, fontData.descriptors, { src: fontData.source });
++		});
++		document.dispatchEvent(new CustomEvent(GET_FONTS_RESPONSE_EVENT, { detail: JSON.stringify(fontsData) }));
++	}
++
++	function onGetWorkletsRequest() {
++		document.dispatchEvent(new CustomEvent(GET_WORKLETS_RESPONSE_EVENT, { detail: JSON.stringify(Array.from(worklets.values())) }));
++	}
++
++	// the face is recorded while the page waits for the constructor, so nothing thrown here may reach
++	// the page: a detached buffer, for example, cannot be copied
++	function addFontFace(fontFace, source) {
++		try {
++			const descriptors = getFontDescriptors(fontFace);
++			fontFaces.set(JSON.stringify(descriptors), { descriptors, source: getFontSource(source) });
++			// eslint-disable-next-line no-unused-vars
++		} catch (error) {
++			// ignored
++		}
++	}
++
++	function getFontDescriptors(fontFace) {
++		const descriptors = {};
+ 		Object.keys(FONT_STYLE_PROPERTIES).forEach(descriptor => {
+ 			const value = fontFace[descriptor];
+ 			if (typeof value == "string" && value && value.toLowerCase() != FONT_FACE_DEFAULT_VALUES[descriptor]) {
+-				detail[FONT_STYLE_PROPERTIES[descriptor]] = value;
++				descriptors[FONT_STYLE_PROPERTIES[descriptor]] = value;
+ 			}
+ 		});
+-		detail.src = src;
+-		if (detail.src instanceof ArrayBuffer) {
+-			const bytes = new Uint8Array(detail.src);
+-			let content = "";
+-			for (let offset = 0; offset < bytes.length; offset += 8192) {
+-				content += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+-			}
+-			detail.src = "url(data:application/octet-stream;base64," + btoa(content) + ")";
++		return descriptors;
++	}
++
++	// a binary source is copied when the face is created, because the page can detach or reuse its
++	// buffer afterwards, and it is encoded only when a capture asks for it
++	function getFontSource(source) {
++		if (source instanceof ArrayBuffer) {
++			return new Uint8Array(source.slice(0));
++		} else if (ArrayBuffer.isView(source)) {
++			return new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice();
++		} else {
++			return source;
+ 		}
+-		return detail;
++	}
++
++	function getBase64(bytes) {
++		let content = "";
++		for (let offset = 0; offset < bytes.length; offset += 8192) {
++			content += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
++		}
++		return btoa(content);
+ 	}
+ 
+ 	function setFunctionName(fn, name) {
+diff --git a/processors/hooks/content/content-hooks-frames.js b/processors/hooks/content/content-hooks-frames.js
+index cb0b6da..41586ed 100644
+--- a/processors/hooks/content/content-hooks-frames.js
++++ b/processors/hooks/content/content-hooks-frames.js
+@@ -35,65 +35,15 @@ const BLOCK_STORAGE_START_EVENT = "single-file-block-storage-start";
+ const BLOCK_STORAGE_END_EVENT = "single-file-block-storage-end";
+ const LOAD_IMAGE_EVENT = "single-file-load-image";
+ const IMAGE_LOADED_EVENT = "single-file-image-loaded";
+-const NEW_FONT_FACE_EVENT = "single-file-new-font-face";
+-const DELETE_FONT_EVENT = "single-file-delete-font";
+-const CLEAR_FONTS_EVENT = "single-file-clear-fonts";
+-const NEW_WORKLET_EVENT = "single-file-new-worklet";
+-const FONT_FACE_PROPERTY_NAME = "_singleFile_fontFaces";
+-const WORKLET_PROPERTY_NAME = "_singleFile_worklets";
++const GET_FONTS_REQUEST_EVENT = "single-file-request-get-fonts";
++const GET_FONTS_RESPONSE_EVENT = "single-file-response-get-fonts";
++const GET_WORKLETS_REQUEST_EVENT = "single-file-request-get-worklets";
++const GET_WORKLETS_RESPONSE_EVENT = "single-file-response-get-worklets";
+ 
+ const CustomEvent = globalThis.CustomEvent;
+ const document = globalThis.document;
+ const Document = globalThis.Document;
+ const JSON = globalThis.JSON;
+-const MutationObserver = globalThis.MutationObserver;
+-
+-let fontFaces, worklets;
+-if (globalThis.window[FONT_FACE_PROPERTY_NAME]) {
+-	fontFaces = globalThis.window[FONT_FACE_PROPERTY_NAME];
+-} else {
+-	fontFaces = globalThis.window[FONT_FACE_PROPERTY_NAME] = new Map();
+-}
+-if (globalThis.window[WORKLET_PROPERTY_NAME]) {
+-	worklets = globalThis.window[WORKLET_PROPERTY_NAME];
+-} else {
+-	worklets = globalThis.window[WORKLET_PROPERTY_NAME] = new Map();
+-}
+-
+-init();
+-new MutationObserver(init).observe(document, { childList: true });
+-
+-function init() {
+-	if (document instanceof Document) {
+-		document.addEventListener(NEW_FONT_FACE_EVENT, onNewFontFace);
+-		document.addEventListener(DELETE_FONT_EVENT, onDeleteFont);
+-		document.addEventListener(CLEAR_FONTS_EVENT, onClearFonts);
+-		document.addEventListener(NEW_WORKLET_EVENT, onNewWorklet);
+-	}
+-}
+-
+-function onNewFontFace(event) {
+-	const detail = event.detail;
+-	const key = Object.assign({}, detail);
+-	delete key.src;
+-	fontFaces.set(JSON.stringify(key), detail);
+-}
+-
+-function onDeleteFont(event) {
+-	const detail = event.detail;
+-	const key = Object.assign({}, detail);
+-	delete key.src;
+-	fontFaces.delete(JSON.stringify(key));
+-}
+-
+-function onClearFonts() {
+-	fontFaces.clear();
+-}
+-
+-function onNewWorklet(event) {
+-	const detail = event.detail;
+-	worklets.set(detail.moduleURL, detail);
+-}
+ 
+ export {
+ 	getFontsData,
+@@ -105,12 +55,32 @@ export {
+ 	IMAGE_LOADED_EVENT
+ };
+ 
++// the fonts and the worklets are recorded in the page world, which is asked for them only when a
++// capture needs them, so nothing in this world has to listen to the page before
+ function getFontsData() {
+-	return Array.from(fontFaces.values());
++	return requestPageData(GET_FONTS_REQUEST_EVENT, GET_FONTS_RESPONSE_EVENT);
+ }
+ 
+ function getWorkletsData() {
+-	return Array.from(worklets.values());
++	return requestPageData(GET_WORKLETS_REQUEST_EVENT, GET_WORKLETS_RESPONSE_EVENT);
++}
++
++function requestPageData(requestEventName, responseEventName) {
++	let data = [];
++	if (document instanceof Document) {
++		const onResponse = event => {
++			try {
++				data = JSON.parse(event.detail);
++				// eslint-disable-next-line no-unused-vars
++			} catch (error) {
++				// ignored
++			}
++		};
++		document.addEventListener(responseEventName, onResponse);
++		document.dispatchEvent(new CustomEvent(requestEventName));
++		document.removeEventListener(responseEventName, onResponse);
++	}
++	return data;
+ }
+ 
+ function loadDeferredContentStart(options) {
+diff --git a/test/capture/content-scripts-load.js b/test/capture/content-scripts-load.js
+new file mode 100644
+index 0000000..1e51ef3
+--- /dev/null
++++ b/test/capture/content-scripts-load.js
+@@ -0,0 +1,32 @@
++// single-file-frames.js is loaded in every frame of every page, and single-file-bootstrap.js in every
++// top window, long before anything is saved and on pages that never are. They used to observe the
++// document as soon as they were evaluated, three observers per bundle, so that the listeners a call
++// to document.open() removes were added back. The extension's world no longer keeps any listener a
++// capture depends on before the capture: the fonts and the worklets are recorded in the page world,
++// and the frame scripts are injected again when a page is saved. Loading them now creates no observer.
++import "./dom.js";
++
++let failures = 0, mutationObservers = 0;
++
++globalThis.MutationObserver = class {
++	constructor() {
++		mutationObservers++;
++	}
++	observe() { }
++	disconnect() { }
++};
++
++await import("../../single-file-frames.js");
++check("loading the frame scripts creates no MutationObserver", mutationObservers === 0);
++await import("../../single-file-bootstrap.js");
++check("loading the bootstrap script creates no MutationObserver", mutationObservers === 0);
++
++console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
++Deno.exit(failures ? 1 : 0);
++
++function check(label, condition) {
++	if (!condition) {
++		failures++;
++	}
++	console.log((condition ? "PASS" : "FAIL") + " " + label);
++}
+diff --git a/test/capture/dom.js b/test/capture/dom.js
+index 34e48f8..6aff5de 100644
+--- a/test/capture/dom.js
++++ b/test/capture/dom.js
+@@ -1,7 +1,7 @@
+-// Three modules read globals when they are evaluated, so every one of them has to exist before core
+-// is imported: core/util.js captures DOMParser, and processors/hooks/content/content-hooks-frames.js
+-// reads globalThis.window, then calls init() and new MutationObserver(init) at module scope. That
+-// hook belongs to the page world and does nothing useful here; it only has to load without throwing.
++// Modules read globals when they are evaluated, so every one of them has to exist before core is
++// imported: core/util.js captures DOMParser, and processors/hooks/content/content-hooks-frames.js
++// captures Document, which it checks before asking the page world for the fonts and the worklets it
++// recorded. There is no page world here, so it gets no answer and reports none.
+ // Import this module first and import single-file.js dynamically, the way common.js does.
+ //
+ // happy-dom rather than deno-dom, because core reads IDL properties and deno-dom implements almost
+@@ -26,9 +26,9 @@ globalThis.window = globalThis;
+ // by the DOMParser above, not to this window, and happy-dom answers for it all the same.
+ globalThis.getComputedStyle = element => window.getComputedStyle(element);
+ 
+-// happy-dom has a real MutationObserver, and that is the reason not to use it: the hook above
+-// observes the document and re-runs init() on every mutation a capture makes. It has nothing to do
+-// here, and the stub keeps it from being called once per mutation for the length of a capture.
++// happy-dom has a real MutationObserver, and that is the reason not to use it: the lazy loader
++// observes the document while it loads deferred content, which has nothing to do here, and the stub
++// keeps it from being called once per mutation for the length of a capture.
+ // core reads the referrerPolicy IDL property, which a browser reflects "limited to only known values":
+ // matched case-insensitively, never trimmed, and "" for anything else. Measured in Chrome on
+ // "No-Referrer", " origin " and "bogus": "no-referrer", "", "". happy-dom returns the raw attribute
+diff --git a/test/sfz-harness/document-open-hook.js b/test/sfz-harness/document-open-hook.js
+new file mode 100644
+index 0000000..e9d4cce
+--- /dev/null
++++ b/test/sfz-harness/document-open-hook.js
+@@ -0,0 +1,213 @@
++/*
++ * Copyright 2010-2026 Gildas Lormeau
++ * contact : gildas.lormeau <at> gmail.com
++ *
++ * This file is part of SingleFile.
++ *
++ *   The code in this file is free software: you can redistribute it and/or
++ *   modify it under the terms of the GNU Affero General Public License
++ *   (GNU AGPL) as published by the Free Software Foundation, either version 3
++ *   of the License, or (at your option) any later version.
++ *
++ *   The code in this file is distributed in the hope that it will be useful,
++ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero
++ *   General Public License for more details.
++ *
++ *   As additional permission under GNU AGPL version 3 section 7, you may
++ *   distribute UNMODIFIED VERSIONS OF THIS file without the copy of the GNU
++ *   AGPL normally required by section 4, provided you include this license
++ *   notice and a URL through which recipients can access the Corresponding
++ *   Source.
++ */
++
++// The page-world hook answers the extension through listeners on the document, and opening a
++// document removes every listener of the document and of the window: document.open() always does it,
++// and write() or writeln() do it when they are called after the parsing of the document has ended. A
++// self-extracting page displays itself that way. The hook used to observe the children of the
++// document for as long as the page lived, to add its listeners back when they changed, so every page
++// had an observer before anything was saved. It now adds them back after the calls that reopen the
++// document. The stub document below models the one rule this turns on: reopening it removes its
++// listeners and replaces its root element.
++
++const FETCH_SUPPORTED_REQUEST_EVENT = "single-file-request-fetch-supported";
++const FETCH_SUPPORTED_RESPONSE_EVENT = "single-file-response-fetch-supported";
++const HOOK_PATH = new URL("../../processors/hooks/content/content-hooks-frames-web.js", import.meta.url);
++
++let failures = 0, mutationObservers = 0, addedListeners = 0;
++
++const StubDocument = installStubs();
++const { open, write, writeln } = StubDocument.prototype;
++new Function(await Deno.readTextFile(HOOK_PATH))();
++const document = globalThis.document;
++
++check("the hook creates no MutationObserver", mutationObservers === 0);
++check("the hook answers a request once loaded", isAnswered());
++["open", "write", "writeln"].forEach((methodName, index) => {
++	const method = StubDocument.prototype[methodName];
++	check(`the hook replaces ${methodName}()`, method !== [open, write, writeln][index]);
++	check(`the replaced ${methodName}() still looks native`,
++		method.toString() === `function ${methodName}() { [native code] }` && method.name === methodName && method.length === 0);
++});
++
++{
++	const result = document.open();
++	check("open() returns what the native method returns", result === document);
++	check("the hook still answers a request after open()", isAnswered());
++	document.write("<p>");
++	document.close();
++}
++
++{
++	document.open();
++	document.open();
++	check("the hook still answers a request after open() is called on a document already opened", isAnswered());
++	document.close();
++}
++
++// the first write() after open() creates the root element, which the hook cannot tell from a write()
++// that reopened the document, so it adds its listeners again, which adds nothing to the document
++{
++	document.open();
++	document.write("<p>");
++	const listeners = addedListeners;
++	document.write("<p>");
++	document.writeln("<p>");
++	check("write() and writeln() add nothing while the document is parsed", addedListeners === listeners);
++	document.close();
++}
++
++{
++	document.write("<p>");
++	check("the hook still answers a request after write() reopens a parsed document", isAnswered());
++	document.close();
++	document.writeln("<p>");
++	check("the hook still answers a request after writeln() reopens a parsed document", isAnswered());
++	document.close();
++}
++
++{
++	const otherDocument = new StubDocument();
++	const listeners = addedListeners;
++	otherDocument.open();
++	otherDocument.write("<p>");
++	otherDocument.close();
++	check("reopening another document adds nothing to this one", addedListeners === listeners && !otherDocument.listeners.size);
++}
++
++{
++	const xmlDocument = new StubDocument();
++	xmlDocument.xml = true;
++	let error;
++	try {
++		xmlDocument.open();
++	} catch (thrownError) {
++		error = thrownError;
++	}
++	check("an error thrown by the native method is thrown to the caller", error && error.name === "InvalidStateError");
++}
++
++console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
++Deno.exit(failures ? 1 : 0);
++
++function isAnswered() {
++	let answered = false;
++	const onResponse = () => answered = true;
++	document.addEventListener(FETCH_SUPPORTED_RESPONSE_EVENT, onResponse);
++	document.dispatchEvent(new globalThis.CustomEvent(FETCH_SUPPORTED_REQUEST_EVENT));
++	document.removeEventListener(FETCH_SUPPORTED_RESPONSE_EVENT, onResponse);
++	return answered;
++}
++
++function check(label, condition) {
++	if (!condition) {
++		failures++;
++	}
++	console.log((condition ? "PASS" : "FAIL") + " " + label);
++}
++
++// the stub models only what the hook touches while it installs itself, and a document whose open(),
++// write() and writeln() follow the rules above: reopening it leaves it without a root element until
++// something is written; it is deliberately not a DOM
++function installStubs() {
++	class StubDocumentBase {
++		open() {
++			if (this.xml) {
++				const error = new Error("open() is not supported on XML documents");
++				error.name = "InvalidStateError";
++				throw error;
++			}
++			this.reopen();
++			return this;
++		}
++		write() {
++			if (!this.parsing) {
++				this.reopen();
++			}
++			if (!this.documentElement) {
++				this.documentElement = {};
++			}
++		}
++		writeln() {
++			this.write();
++		}
++		close() {
++			this.parsing = false;
++		}
++	}
++	class StubDocument extends StubDocumentBase {
++		constructor() {
++			super();
++			this.listeners = new Map();
++			this.documentElement = {};
++			this.parsing = false;
++			this.fonts = { add() { }, delete() { return true; }, clear() { }, forEach() { } };
++		}
++		reopen() {
++			this.listeners.clear();
++			this.documentElement = null;
++			this.parsing = true;
++		}
++		addEventListener(type, listener) {
++			if (this == globalThis.document) {
++				addedListeners++;
++			}
++			if (!this.listeners.has(type)) {
++				this.listeners.set(type, new Set());
++			}
++			this.listeners.get(type).add(listener);
++		}
++		removeEventListener(type, listener) {
++			if (this.listeners.has(type)) {
++				this.listeners.get(type).delete(listener);
++			}
++		}
++		dispatchEvent(event) {
++			Array.from(this.listeners.get(event.type) || []).forEach(listener => listener(event));
++			return true;
++		}
++		querySelectorAll() {
++			return [];
++		}
++	}
++	function StubElement() { }
++	StubElement.prototype.attachShadow = function () { return {}; };
++	globalThis.Element = StubElement;
++	globalThis.CSSStyleSheet = class CSSStyleSheet { };
++	globalThis.CustomEvent = class CustomEvent {
++		constructor(type, init = {}) {
++			this.type = type;
++			this.detail = init.detail;
++		}
++	};
++	globalThis.Event = class Event { constructor(type) { this.type = type; } };
++	globalThis.UIEvent = globalThis.Event;
++	globalThis.screen = { width: 0, height: 0 };
++	globalThis.MutationObserver = class MutationObserver {
++		constructor() { mutationObservers++; }
++		observe() { }
++	};
++	globalThis.fetch = () => Promise.reject(new Error("the hook test makes no request"));
++	globalThis.document = new StubDocument();
++	return StubDocument;
++}
+diff --git a/test/sfz-harness/font-face-hook.js b/test/sfz-harness/font-face-hook.js
+index 8dccbe8..184428b 100644
+--- a/test/sfz-harness/font-face-hook.js
++++ b/test/sfz-harness/font-face-hook.js
+@@ -32,39 +32,48 @@
+ // drives this hook in the three engines: 15 of 21 name and engine pairs lost the font before, none after.
+ //
+ // document.fonts.delete reported only `fontFace.family`, which never equalled the key of the face it
+-// added (raw family and constructor descriptors), so a deleted face was still saved. Both events are
+-// now built from the face, so the keys match. The stub FontFace below serializes the family the way
+-// Chromium does, with quotes.
++// added (raw family and constructor descriptors), so a deleted face was still saved. Both are now
++// keyed by the attributes of the face, so the keys match. The stub FontFace below serializes the
++// family the way Chromium does, with quotes.
++//
++// The faces used to be sent one event at a time to the extension's world, which recorded them in a
++// map it kept listening for, and observed the document to listen again after document.open(). The
++// page world now keeps them, and the extension's world asks for them when a capture needs them, so
++// this suite drives both halves: the hook, and getFontsData() in content-hooks-frames.js. A binary
++// source used to be encoded in base64 as soon as the face was created; it is now copied then, and
++// encoded only when it is asked for.
+ 
+-const NEW_FONT_FACE_EVENT = "single-file-new-font-face";
+-const DELETE_FONT_EVENT = "single-file-delete-font";
+ const HOOK_PATH = new URL("../../processors/hooks/content/content-hooks-frames-web.js", import.meta.url);
++const HOOKS_FRAMES_PATH = new URL("../../processors/hooks/content/content-hooks-frames.js", import.meta.url);
+ 
+-let failures = 0;
++const { btoa } = globalThis;
++
++let failures = 0, base64Encodings = 0;
+ 
+-const dispatchedEvents = [];
+ installStubs();
+ const NativeFontFace = globalThis.FontFace;
+ new Function(await Deno.readTextFile(HOOK_PATH))();
++const { getFontsData, getWorkletsData } = await import(HOOKS_FRAMES_PATH);
+ 
+ check("the hook replaces FontFace", globalThis.FontFace !== NativeFontFace);
+ check("the replaced FontFace still looks native",
+ 	globalThis.FontFace.toString() === "function FontFace() { [native code] }" && globalThis.FontFace.name === "FontFace");
++check("no face is reported before one is created", getFontsData().length === 0);
+ 
+ {
+ 	const face = new globalThis.FontFace("Goudy Bookletter 1911", "url(font.woff2)");
+-	const detail = await nextDetail(NEW_FONT_FACE_EVENT);
++	const detail = getFontData("\"Goudy Bookletter 1911\"");
+ 	check("the constructor returns the native face", face instanceof NativeFontFace);
+-	check("a family that is invalid unquoted is reported as the engine serializes it", detail["font-family"] === "\"Goudy Bookletter 1911\"");
+-	check("the source is reported as given", detail.src === "url(font.woff2)");
+-	check("descriptors left at their defaults are not reported", sameKeys(detail, ["font-family", "src"]));
++	check("a family that is invalid unquoted is reported as the engine serializes it", Boolean(detail));
++	check("the source is reported as given", detail && detail.src === "url(font.woff2)");
++	check("descriptors left at their defaults are not reported", detail && sameKeys(detail, ["font-family", "src"]));
+ }
+ 
+ {
+ 	new globalThis.FontFace("'Quoted Font'", "url(font.woff2)", { weight: "700", unicodeRange: "U+41" });
+-	const detail = await nextDetail(NEW_FONT_FACE_EVENT);
+-	check("quotes passed in the family are reported the way the engine reads them", detail["font-family"] === "\"'Quoted Font'\"");
+-	check("descriptors are reported from the face", detail["font-weight"] === "700" && detail["unicode-range"] === "U+41");
++	const detail = getFontData("\"'Quoted Font'\"");
++	check("quotes passed in the family are reported the way the engine reads them", Boolean(detail));
++	check("descriptors are reported from the face", detail && detail["font-weight"] === "700" && detail["unicode-range"] === "U+41");
+ }
+ 
+ // size-adjust was missing from the descriptors the hook reports, so a scripted face lost it and its
+@@ -72,37 +81,78 @@ check("the replaced FontFace still looks native",
+ // with css-corpus/tmp-aster/fontface/size-adjust-probe.mjs.
+ {
+ 	new globalThis.FontFace("Adjusted", "url(font.woff2)", { sizeAdjust: "90%" });
+-	const detail = await nextDetail(NEW_FONT_FACE_EVENT);
+-	check("size-adjust is reported", detail["size-adjust"] === "90%");
++	const detail = getFontData("\"Adjusted\"");
++	check("size-adjust is reported", detail && detail["size-adjust"] === "90%");
+ }
+ 
+ {
++	const count = getFontsData().length;
+ 	new globalThis.FontFace("Broken", "url(font.woff2)", { weight: "invalid" });
+-	const detail = await nextDetail(NEW_FONT_FACE_EVENT);
+-	check("a face the engine rejected reports no family, so insertFonts skips it", !("font-family" in detail));
++	const fontsData = getFontsData();
++	check("a face the engine rejected reports no family, so insertFonts skips it",
++		fontsData.length === count + 1 && !("font-family" in fontsData[fontsData.length - 1]));
+ }
+ 
+ {
+ 	const face = new globalThis.FontFace("Deleted Font", "url(font.woff2)", { style: "italic" });
+-	const added = await nextDetail(NEW_FONT_FACE_EVENT);
++	check("a face is reported once created", Boolean(getFontData("\"Deleted Font\"")));
+ 	globalThis.document.fonts.delete(face);
+-	const deleted = await nextDetail(DELETE_FONT_EVENT);
+-	check("deleting a face reports the key its creation reported", getKey(deleted) === getKey(added));
++	check("deleting a face removes the face its creation added", !getFontData("\"Deleted Font\""));
++}
++
++{
++	const bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32]);
++	new globalThis.FontFace("Binary", bytes.buffer);
++	bytes[0] = 0;
++	check("a binary source is not encoded when the face is created", base64Encodings === 0);
++	const detail = getFontData("\"Binary\"");
++	check("a binary source is reported as a data URI of the bytes it had when the face was created",
++		detail && detail.src === "url(data:application/octet-stream;base64," + btoa("wOF2") + ")");
++	const encodings = base64Encodings;
++	getFontsData();
++	check("a binary source is encoded once however many captures ask for it", base64Encodings === encodings);
++}
++
++// a typed array was passed through as is, and insertFonts wrote it as a list of numbers
++{
++	const bytes = new Uint8Array([0, 0x77, 0x4f, 0x46, 0x46, 0]);
++	new globalThis.FontFace("View", bytes.subarray(1, 5));
++	const detail = getFontData("\"View\"");
++	check("a typed array source is reported as a data URI of the bytes it views",
++		detail && detail.src === "url(data:application/octet-stream;base64," + btoa("wOFF") + ")");
++}
++
++// the face is recorded while the page waits for the constructor, which used to report it later
++{
++	const buffer = new ArrayBuffer(4);
++	buffer.transfer();
++	let error;
++	try {
++		new globalThis.FontFace("Detached", buffer);
++	} catch (thrownError) {
++		error = thrownError;
++	}
++	check("a source the hook cannot copy does not make the constructor throw", !error);
++}
++
++{
++	globalThis.document.fonts.clear();
++	check("clearing the fonts removes every face", getFontsData().length === 0);
++}
++
++{
++	check("no worklet is reported before one is added", getWorkletsData().length === 0);
++	globalThis.CSS.paintWorklet.addModule("worklet.js", { credentials: "include" });
++	const worklets = getWorkletsData();
++	check("a worklet is reported with its resolved URL and its options",
++		worklets.length === 1 && worklets[0].moduleURL === "https://example.com/dir/worklet.js" && worklets[0].options.credentials === "include");
+ }
+ 
+ console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
+ Deno.exit(failures ? 1 : 0);
+ 
+-async function nextDetail(type) {
+-	await new Promise(resolve => setTimeout(resolve, 0));
+-	const index = dispatchedEvents.findIndex(event => event.type === type);
+-	return index === -1 ? {} : dispatchedEvents.splice(index, 1)[0].detail;
+-}
+-
+-function getKey(detail) {
+-	const key = Object.assign({}, detail);
+-	delete key.src;
+-	return JSON.stringify(key);
++function getFontData(family) {
++	return getFontsData().find(fontData => fontData["font-family"] === family);
+ }
+ 
+ function sameKeys(object, keys) {
+@@ -116,8 +166,9 @@ function check(label, condition) {
+ 	console.log((condition ? "PASS" : "FAIL") + " " + label);
+ }
+ 
+-// the stub models only what the hook touches while it installs itself and while it reports a face;
+-// it is deliberately not a DOM
++// the stub models only what the hook touches while it installs itself and while it reports a face,
++// and a document that calls its listeners, so that a request is answered synchronously the way a
++// browser answers it; it is deliberately not a DOM
+ function installStubs() {
+ 	class StubFontFace {
+ 		constructor(family, source, descriptors = {}) {
+@@ -136,11 +187,38 @@ function installStubs() {
+ 			this.sizeAdjust = parsed ? descriptors.sizeAdjust || "100%" : "";
+ 		}
+ 	}
++	class StubDocument {
++		constructor() {
++			this.listeners = new Map();
++			this.baseURI = "https://example.com/dir/page.html";
++			this.documentElement = {};
++			this.fonts = { add() { }, delete() { return true; }, clear() { }, forEach() { } };
++		}
++		addEventListener(type, listener) {
++			if (!this.listeners.has(type)) {
++				this.listeners.set(type, new Set());
++			}
++			this.listeners.get(type).add(listener);
++		}
++		removeEventListener(type, listener) {
++			if (this.listeners.has(type)) {
++				this.listeners.get(type).delete(listener);
++			}
++		}
++		dispatchEvent(event) {
++			Array.from(this.listeners.get(event.type) || []).forEach(listener => listener(event));
++			return true;
++		}
++		querySelectorAll() {
++			return [];
++		}
++	}
+ 	function StubElement() { }
+ 	StubElement.prototype.attachShadow = function () { return {}; };
+ 	globalThis.FontFace = StubFontFace;
+ 	globalThis.Element = StubElement;
+ 	globalThis.CSSStyleSheet = class CSSStyleSheet { };
++	globalThis.CSS = { paintWorklet: { addModule() { return Promise.resolve(); } } };
+ 	globalThis.CustomEvent = class CustomEvent {
+ 		constructor(type, init = {}) {
+ 			this.type = type;
+@@ -150,17 +228,13 @@ function installStubs() {
+ 	globalThis.Event = class Event { constructor(type) { this.type = type; } };
+ 	globalThis.UIEvent = globalThis.Event;
+ 	globalThis.screen = { width: 0, height: 0 };
+-	globalThis.MutationObserver = class MutationObserver { observe() { } };
+ 	globalThis.fetch = () => Promise.reject(new Error("the hook test makes no request"));
+-	globalThis.document = {
+-		addEventListener() { },
+-		removeEventListener() { },
+-		dispatchEvent(event) {
+-			dispatchedEvents.push(event);
+-			return true;
+-		},
+-		querySelectorAll: () => [],
+-		documentElement: {},
+-		fonts: { add() { }, delete() { return true; }, clear() { }, forEach() { } }
++	const btoa = globalThis.btoa;
++	globalThis.btoa = data => {
++		base64Encodings++;
++		return btoa(data);
+ 	};
++	globalThis.window = globalThis;
++	globalThis.Document = StubDocument;
++	globalThis.document = new StubDocument();
+ }
+-- 
+2.54.0
+
