@@ -6,7 +6,7 @@ Run:
 
     ./build-extension.sh
 
-The script runs `npm ci`, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip`.
+The script runs `npm ci`, applies the patches in `patches/single-file-core` to single-file-core, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip`.
 
 ## Difference with the published package
 
