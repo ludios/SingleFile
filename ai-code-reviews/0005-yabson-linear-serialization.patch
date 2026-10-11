@@ -1,0 +1,89 @@
+Subject: yabson: linear-time serialize() and WriteStream.append()
+
+Target: SingleFile v1.2.4 (src/lib/yabson/yabson.js). Hot on every save that
+crosses the message-transfer path (the common path on Chromium MV3, where the
+service worker cannot fetch content-script blob URLs) and on compressContent
+saves.
+
+Changes
+- serialize(): previously reallocated and copied the full accumulated result
+  on every chunk — O(total^2 / chunkSize) bytes copied. Chunks are now
+  collected (each chunk must be copied via slice() because the serializer
+  reuses its internal buffer) and assembled with one allocation.
+- WriteStream.append(): previously recursed on buffer overflow and cloned the
+  ENTIRE remaining input with new Uint8Array(array) at every recursion level —
+  also quadratic for inputs much larger than the chunk buffer (e.g. the page
+  content string). Now iterates with subarray views; nothing is copied beyond
+  the single unavoidable write into the chunk buffer. Non-Uint8Array inputs
+  are normalized once, preserving the previous element-wise semantics, and the
+  exact-fit case still does not flush, matching upstream.
+
+Verification (Node 22)
+- Byte-identical output vs upstream for pageData-like payloads at 16/64/128 MB
+  and for 15 assorted value types (unicode strings, nested structures, Maps,
+  Sets, Dates, a 9 MB typed array crossing chunk boundaries); all round-trip
+  through the parser. BigInt hangs identically in both (pre-existing upstream
+  behavior, untouched).
+- 16 MB: 56 -> 48 ms; 64 MB: 1638 -> 145 ms (11.3x); 128 MB: 8714 -> 479 ms
+  (18.2x). Quadratic -> linear.
+
+--- a/src/lib/yabson/yabson.js
++++ b/src/lib/yabson/yabson.js
+@@ -172,12 +172,21 @@
+ 
+ async function serialize(object, options) {
+ 	const serializer = getSerializer(object, options);
+-	let result = new Uint8Array([]);
++	// Chunks are collected and assembled once at the end; reallocating the
++	// whole result on every chunk (as before) copies O(total²/chunkSize)
++	// bytes. Each chunk must be copied when received because the serializer
++	// reuses its internal buffer between chunks.
++	const chunks = [];
++	let resultLength = 0;
+ 	for await (const chunk of serializer) {
+-		const previousResult = result;
+-		result = new Uint8Array(previousResult.length + chunk.length);
+-		result.set(previousResult, 0);
+-		result.set(chunk, previousResult.length);
++		chunks.push(chunk.slice());
++		resultLength += chunk.length;
++	}
++	const result = new Uint8Array(resultLength);
++	let offset = 0;
++	for (const chunk of chunks) {
++		result.set(chunk, offset);
++		offset += chunk.length;
+ 	}
+ 	return result;
+ }
+@@ -216,16 +225,23 @@
+ 	}
+ 
+ 	async append(array) {
+-		if (this.offset + array.length > this.value.length) {
+-			const offset = this.value.length - this.offset;
+-			await this.append(new Uint8Array(array).subarray(0, offset));
++		// The previous implementation recursed on chunk-buffer overflow and
++		// cloned the entire remaining input (new Uint8Array(array)) at every
++		// recursion level, i.e. O(length²/chunkSize) copying for inputs much
++		// larger than the chunk size (e.g. the serialized page content).
++		// Iterate with subarray views instead; nothing is copied beyond the
++		// one unavoidable write into the chunk buffer.
++		const source = array instanceof Uint8Array ? array : new Uint8Array(array);
++		let sourceOffset = 0;
++		while (source.length - sourceOffset > this.value.length - this.offset) {
++			const fitLength = this.value.length - this.offset;
++			this.value.set(source.subarray(sourceOffset, sourceOffset + fitLength), this.offset);
++			sourceOffset += fitLength;
+ 			await this.appendData({ value: this.value });
+ 			this.offset = 0;
+-			await this.append(new Uint8Array(array).subarray(offset));
+-		} else {
+-			this.value.set(array, this.offset);
+-			this.offset += array.length;
+ 		}
++		this.value.set(sourceOffset ? source.subarray(sourceOffset) : source, this.offset);
++		this.offset += source.length - sourceOffset;
+ 	}
+ 
+ 	async flush() {

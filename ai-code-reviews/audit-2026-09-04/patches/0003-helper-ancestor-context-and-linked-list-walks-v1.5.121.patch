@@ -1,0 +1,158 @@
+Subject: helper: thread ancestor context in getElementsInfo; linked-list walks in markInvalidNesting
+
+Target: single-file-core v1.5.121 (core/helper.js). Rebase of the original
+0003 patch (written against v1.5.84). Both functions run in the content script
+on the live page during capture.
+
+Changes (intent unchanged from the original patch)
+- getElementsInfo: element.closest("html > head") and element.closest(
+  "details") -- two O(depth) selector matches per element, O(nodes x depth)
+  overall -- are replaced by two booleans threaded through the recursion and
+  reset at shadow roots (closest() does not cross shadow boundaries either).
+  KEPT/IGNORED tag tables become Sets; tagName is uppercased once per element
+  and passed to getResourcesInfo (new trailing parameter with a
+  backward-compatible default).
+- markInvalidNesting: the three tree walks (addTrackIds, buildTrackIdMap,
+  cleanupTrackIds) iterate firstElementChild/nextElementSibling instead of
+  Array.from(element.children), removing one array allocation per element per
+  walk. Algorithm, ids, and attribute effects unchanged.
+
+Rebase notes (v1.5.84 -> v1.5.121)
+- addTrackIds gained the nested BODY/HEAD/HTML guard (commit 098f195); the
+  guard is kept verbatim, only the children loop is rewritten.
+- getResourcesInfo's CANVAS branch was rewritten upstream (commit b19363c);
+  only the signature line changes here.
+- The original hunk 9 context no longer exists; everything else applied with
+  line offsets only.
+
+diff --git a/core/helper.js b/core/helper.js
+index 55739d0..15e6030 100644
+--- a/core/helper.js
++++ b/core/helper.js
+@@ -60,8 +60,11 @@ const SELECTED_CONTENT_ATTRIBUTE_NAME = "data-" + SINGLE_FILE_PREFIX + "selected
+ const INVALID_ELEMENT_ATTRIBUTE_NAME = "data-" + SINGLE_FILE_PREFIX + "invalid-element";
+ const ASYNC_SCRIPT_ATTRIBUTE_NAME = "data-" + SINGLE_FILE_PREFIX + "async-script";
+ const FLOW_ELEMENTS_SELECTOR = "*:not(base):not(link):not(meta):not(noscript):not(script):not(style):not(template):not(title)";
+-const KEPT_TAG_NAMES = ["NOSCRIPT", "DISABLED-NOSCRIPT", "META", "LINK", "STYLE", "TITLE", "TEMPLATE", "SOURCE", "OBJECT", "SCRIPT", "HEAD", "BODY"];
+-const IGNORED_TAG_NAMES = ["SCRIPT", "NOSCRIPT", "META", "LINK", "TEMPLATE"];
++const KEPT_TAG_NAMES = new Set(["NOSCRIPT", "DISABLED-NOSCRIPT", "META", "LINK", "STYLE", "TITLE", "TEMPLATE", "SOURCE", "OBJECT", "SCRIPT", "HEAD", "BODY"]);
++const IGNORED_TAG_NAMES = new Set(["SCRIPT", "NOSCRIPT", "META", "LINK", "TEMPLATE"]);
++// Shared, never-mutated default for the ancestor context threaded through
++// getElementsInfo(); it replaces the per-element closest() calls.
++const DEFAULT_ANCESTOR_CONTEXT = { insideTopHead: false, insideDetails: false };
+ const REGEXP_SIMPLE_QUOTES_STRING = /^'(.*?)'$/;
+ const REGEXP_DOUBLE_QUOTES_STRING = /^"(.*?)"$/;
+ const FONT_WEIGHTS = {
+@@ -322,7 +325,10 @@ function markInvalidNesting(doc) {
+ 		if (!(parentTrackId && (tagName == "BODY" || tagName == "HEAD" || tagName == "HTML"))) {
+ 			element.setAttribute(NESTING_TRACK_ID_ATTRIBUTE_NAME, trackId);
+ 		}
+-		Array.from(element.children).forEach((child, indexChild) => addTrackIds(child, indexChild, trackId));
++		let indexChild = 0;
++		for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
++			addTrackIds(child, indexChild++, trackId);
++		}
+ 	}
+ 
+ 	function buildTrackIdMap(element) {
+@@ -336,7 +342,9 @@ function markInvalidNesting(doc) {
+ 				if (id) {
+ 					trackIds[id] = element;
+ 				}
+-				Array.from(element.children).forEach(traverse);
++				for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
++					traverse(child);
++				}
+ 			}
+ 		}
+ 	}
+@@ -346,10 +354,11 @@ function markInvalidNesting(doc) {
+ 		if (id && !toKeep.has(id)) {
+ 			element.removeAttribute(NESTING_TRACK_ID_ATTRIBUTE_NAME);
+ 		}
+-		Array.from(element.children).forEach(child => cleanupTrackIds(child, toKeep));
++		for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
++			cleanupTrackIds(child, toKeep);
++		}
+ 	}
+ }
+-
+ function fixInvalidNesting(document, NESTING_TRACK_ID_ATTRIBUTE_NAME, preventCleanup = false) {
+ 	const trackIds = {};
+ 	if (document.currentScript) {
+@@ -380,19 +389,34 @@ function fixInvalidNesting(document, NESTING_TRACK_ID_ATTRIBUTE_NAME, preventCle
+ 	}
+ }
+ 
+-function getElementsInfo(win, doc, element, options, data = { usedFonts: new Map(), canvases: [], images: [], posters: [], videos: [], shadowRoots: [], markedElements: [] }, adoptedStyleSheetsCache = new Map(), ascendantHidden) {
++// ascendantContext tracks whether the elements being visited are inside
++// "html > head" or inside a "details" element; threading these two booleans
++// through the recursion replaces two closest() calls per element, which cost
++// O(depth) selector matching each (O(nodes × depth) overall on deep pages).
++function getElementsInfo(win, doc, element, options, data = { usedFonts: new Map(), canvases: [], images: [], posters: [], videos: [], shadowRoots: [], markedElements: [] }, adoptedStyleSheetsCache = new Map(), ascendantHidden, ascendantContext = DEFAULT_ANCESTOR_CONTEXT) {
+ 	if (element.childNodes) {
+-		const elements = Array.from(element.childNodes).filter(node => (node instanceof win.HTMLElement) || (node instanceof win.SVGElement) || (node instanceof globalThis.HTMLElement) || (node instanceof globalThis.SVGElement));
++		const parentTagName = element.tagName && element.tagName.toUpperCase();
++		const elements = [];
++		for (let childNode = element.firstChild; childNode; childNode = childNode.nextSibling) {
++			if (childNode.nodeType == 1 && ((childNode instanceof win.HTMLElement) || (childNode instanceof win.SVGElement) || (childNode instanceof globalThis.HTMLElement) || (childNode instanceof globalThis.SVGElement))) {
++				elements.push(childNode);
++			}
++		}
+ 		elements.forEach(element => {
+ 			let elementHidden, elementKept, computedStyle;
++			const tagName = element.tagName && element.tagName.toUpperCase();
++			const insideTopHead = ascendantContext.insideTopHead || (tagName == "HEAD" && parentTagName == "HTML");
++			const insideDetails = ascendantContext.insideDetails || tagName == "DETAILS";
++			const elementContext = insideTopHead == ascendantContext.insideTopHead && insideDetails == ascendantContext.insideDetails ?
++				ascendantContext : { insideTopHead, insideDetails };
+ 			if (!options.autoSaveExternalSave && (options.removeHiddenElements || options.removeUnusedFonts || options.compressHTML)) {
+ 				computedStyle = getComputedStyle(win, element);
+ 				if ((element instanceof win.HTMLElement) || (element instanceof globalThis.HTMLElement)) {
+ 					if (options.removeHiddenElements) {
+-						elementKept = ((ascendantHidden || element.closest("html > head")) && KEPT_TAG_NAMES.includes(element.tagName.toUpperCase())) || element.closest("details");
++						elementKept = ((ascendantHidden || insideTopHead) && KEPT_TAG_NAMES.has(tagName)) || insideDetails;
+ 						if (!elementKept) {
+ 							elementHidden = ascendantHidden || testHiddenElement(element, computedStyle);
+-							if (elementHidden && !IGNORED_TAG_NAMES.includes(element.tagName.toUpperCase())) {
++							if (elementHidden && !IGNORED_TAG_NAMES.has(tagName)) {
+ 								element.setAttribute(HIDDEN_CONTENT_ATTRIBUTE_NAME, "");
+ 								data.markedElements.push(element);
+ 							}
+@@ -415,7 +439,7 @@ function getElementsInfo(win, doc, element, options, data = { usedFonts: new Map
+ 					}
+ 				}
+ 			}
+-			getResourcesInfo(win, doc, element, options, data, elementHidden, computedStyle);
++			getResourcesInfo(win, doc, element, options, data, elementHidden, computedStyle, tagName);
+ 			const shadowRoot = !((element instanceof win.SVGElement) || (element instanceof globalThis.SVGElement)) && getShadowRoot(element);
+ 			if (shadowRoot && !element.classList.contains(SINGLE_FILE_UI_ELEMENT_CLASS) && element.tagName.toLowerCase() != INFOBAR_TAGNAME) {
+ 				const shadowRootInfo = {};
+@@ -438,7 +462,7 @@ function getElementsInfo(win, doc, element, options, data = { usedFonts: new Map
+ 				} catch (error) {
+ 					// ignored
+ 				}
+-				getElementsInfo(win, doc, shadowRoot, options, data, adoptedStyleSheetsCache, elementHidden);
++				getElementsInfo(win, doc, shadowRoot, options, data, adoptedStyleSheetsCache, elementHidden, DEFAULT_ANCESTOR_CONTEXT);
+ 				shadowRootInfo.content = shadowRoot.innerHTML;
+ 				shadowRootInfo.mode = shadowRoot.mode;
+ 				shadowRootInfo.delegateFocus = shadowRoot.delegatesFocus;
+@@ -453,7 +477,7 @@ function getElementsInfo(win, doc, element, options, data = { usedFonts: new Map
+ 					// ignored
+ 				}
+ 			}
+-			getElementsInfo(win, doc, element, options, data, adoptedStyleSheetsCache, elementHidden);
++			getElementsInfo(win, doc, element, options, data, adoptedStyleSheetsCache, elementHidden, elementContext);
+ 			if (!options.autoSaveExternalSave && options.removeHiddenElements && ascendantHidden) {
+ 				if (elementKept || element.getAttribute(KEPT_CONTENT_ATTRIBUTE_NAME) == "") {
+ 					if (element.parentElement) {
+@@ -502,8 +526,7 @@ function isBlankCanvas(doc, element, dataURI) {
+ 	return blankElement.toDataURL("image/png") == dataURI;
+ }
+ 
+-function getResourcesInfo(win, doc, element, options, data, elementHidden, computedStyle) {
+-	const tagName = element.tagName && element.tagName.toUpperCase();
++function getResourcesInfo(win, doc, element, options, data, elementHidden, computedStyle, tagName = element.tagName && element.tagName.toUpperCase()) {
+ 	if (tagName == "CANVAS") {
+ 		const canvasComputedStyle = computedStyle || getComputedStyle(win, element);
+ 		const canvasData = {

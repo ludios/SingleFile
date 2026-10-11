@@ -1,0 +1,359 @@
+Subject: html-serializer: chunked output, Set/Map lookups, regex fast paths
+
+Target: single-file-core v1.5.84 (modules/html-serializer.js). Runs twice per
+save (Runner constructor and getPageData), so wins here count double.
+
+Changes
+- Emit into a parts array joined once at the end instead of concatenating one
+  growing string per node (avoids rope churn / large intermediate strings that
+  contribute to "Invalid string length" failures on huge pages).
+- VOID/text-node tag tables become Sets; start/end-tag omission rules become
+  Maps keyed by the already-uppercased tag name.
+- Iterate childNodes/attributes via firstChild/nextSibling and indexed
+  NamedNodeMap access instead of Array.from() per element.
+- Hoisted regexes with cheap .test() guards before the 4-pass text escaping
+  and attribute escaping; toUpperCase computed once per element and threaded
+  to text-node handling.
+- Intentional micro-difference: unknown node types now emit nothing instead
+  of the literal string "undefined" (unreachable for documents produced by a
+  browser parser).
+
+Verification (jsdom, 224k-element / 5.2 MB synthetic page)
+- Output byte-identical to upstream for compressHTML=false and true,
+  including start-tag/end-tag omission, class compression, quote selection,
+  template innerHTML, and the preserved upstream quirk that the "svg"
+  comparison never matches the uppercased tag name.
+- 2326 ms -> 1433 ms (1.62x) uncompressed; 6352 ms -> 4415 ms (1.44x)
+  compressed. Browser gains come mostly from removed allocations.
+
+--- a/modules/html-serializer.js
++++ b/modules/html-serializer.js
+@@ -21,49 +21,77 @@
+  *   Source.
+  */
+ 
+-const VOID_TAG_NAMES = ["AREA", "BASE", "BASEFONT", "BGSOUND", "BR", "COL", "COMMAND", "EMBED", "FRAME", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "META", "PARAM", "SOURCE", "TRACK", "WBR"];
++const VOID_TAG_NAMES = new Set(["AREA", "BASE", "BASEFONT", "BGSOUND", "BR", "COL", "COMMAND", "EMBED", "FRAME", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
+ 
+ const Node_ELEMENT_NODE = 1;
+ const Node_TEXT_NODE = 3;
+ const Node_COMMENT_NODE = 8;
+ 
++const DT_OR_DD_TAG_NAMES = new Set(["DT", "DD"]);
++const RT_OR_RP_TAG_NAMES = new Set(["RT", "RP"]);
++const OPTION_TAG_NAMES = new Set(["OPTION", "OPTGROUP"]);
++const TABLE_SECTION_TAG_NAMES = new Set(["TBODY", "TFOOT"]);
++const TABLE_CELL_TAG_NAMES = new Set(["TD", "TH"]);
++const P_END_TAG_OMISSION_TAG_NAMES = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "DL", "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "UL"]);
++
+ // see https://www.w3.org/TR/html5/syntax.html#optional-tags
+-const OMITTED_START_TAGS = [
+-	{ tagName: "HEAD", accept: element => !element.childNodes.length || element.childNodes[0].nodeType == Node_ELEMENT_NODE },
+-	{ tagName: "BODY", accept: element => !element.childNodes.length }
+-];
+-const OMITTED_END_TAGS = [
+-	{ tagName: "HTML", accept: next => !next || next.nodeType != Node_COMMENT_NODE },
+-	{ tagName: "HEAD", accept: next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent))) },
+-	{ tagName: "BODY", accept: next => !next || next.nodeType != Node_COMMENT_NODE },
+-	{ tagName: "LI", accept: (next, element) => (!next && element.parentElement && (getTagName(element.parentElement) == "UL" || getTagName(element.parentElement) == "OL")) || (next && ["LI"].includes(getTagName(next))) },
+-	{ tagName: "DT", accept: next => !next || ["DT", "DD"].includes(getTagName(next)) },
+-	{ tagName: "P", accept: next => next && ["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "DL", "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "UL"].includes(getTagName(next)) },
+-	{ tagName: "DD", accept: next => !next || ["DT", "DD"].includes(getTagName(next)) },
+-	{ tagName: "RT", accept: next => !next || ["RT", "RP"].includes(getTagName(next)) },
+-	{ tagName: "RP", accept: next => !next || ["RT", "RP"].includes(getTagName(next)) },
+-	{ tagName: "OPTGROUP", accept: next => !next || ["OPTGROUP"].includes(getTagName(next)) },
+-	{ tagName: "OPTION", accept: next => !next || ["OPTION", "OPTGROUP"].includes(getTagName(next)) },
+-	{ tagName: "COLGROUP", accept: next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent))) },
+-	{ tagName: "CAPTION", accept: next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent))) },
+-	{ tagName: "THEAD", accept: next => !next || ["TBODY", "TFOOT"].includes(getTagName(next)) },
+-	{ tagName: "TBODY", accept: next => !next || ["TBODY", "TFOOT"].includes(getTagName(next)) },
+-	{ tagName: "TFOOT", accept: next => !next },
+-	{ tagName: "TR", accept: next => !next || ["TR"].includes(getTagName(next)) },
+-	{ tagName: "TD", accept: next => !next || ["TD", "TH"].includes(getTagName(next)) },
+-	{ tagName: "TH", accept: next => !next || ["TD", "TH"].includes(getTagName(next)) }
+-];
+-const TEXT_NODE_TAGS = ["STYLE", "SCRIPT", "XMP", "IFRAME", "NOEMBED", "NOFRAMES", "PLAINTEXT", "NOSCRIPT"];
++// Maps (keyed by upper-case tag name) replace the previous arrays so the
++// per-element lookup is O(1) instead of a linear scan with repeated
++// toUpperCase() calls on the descriptors.
++const OMITTED_START_TAGS = new Map([
++	["HEAD", element => !element.childNodes.length || element.childNodes[0].nodeType == Node_ELEMENT_NODE],
++	["BODY", element => !element.childNodes.length]
++]);
++const OMITTED_END_TAGS = new Map([
++	["HTML", next => !next || next.nodeType != Node_COMMENT_NODE],
++	["HEAD", next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent)))],
++	["BODY", next => !next || next.nodeType != Node_COMMENT_NODE],
++	["LI", (next, element) => (!next && element.parentElement && (getTagName(element.parentElement) == "UL" || getTagName(element.parentElement) == "OL")) || (next && getTagName(next) == "LI")],
++	["DT", next => !next || DT_OR_DD_TAG_NAMES.has(getTagName(next))],
++	["P", next => next && P_END_TAG_OMISSION_TAG_NAMES.has(getTagName(next))],
++	["DD", next => !next || DT_OR_DD_TAG_NAMES.has(getTagName(next))],
++	["RT", next => !next || RT_OR_RP_TAG_NAMES.has(getTagName(next))],
++	["RP", next => !next || RT_OR_RP_TAG_NAMES.has(getTagName(next))],
++	["OPTGROUP", next => !next || getTagName(next) == "OPTGROUP"],
++	["OPTION", next => !next || OPTION_TAG_NAMES.has(getTagName(next))],
++	["COLGROUP", next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent)))],
++	["CAPTION", next => !next || (next.nodeType != Node_COMMENT_NODE && (next.nodeType != Node_TEXT_NODE || !startsWithSpaceChar(next.textContent)))],
++	["THEAD", next => !next || TABLE_SECTION_TAG_NAMES.has(getTagName(next))],
++	["TBODY", next => !next || TABLE_SECTION_TAG_NAMES.has(getTagName(next))],
++	["TFOOT", next => !next],
++	["TR", next => !next || getTagName(next) == "TR"],
++	["TD", next => !next || TABLE_CELL_TAG_NAMES.has(getTagName(next))],
++	["TH", next => !next || TABLE_CELL_TAG_NAMES.has(getTagName(next))]
++]);
++const TEXT_NODE_TAGS = new Set(["STYLE", "SCRIPT", "XMP", "IFRAME", "NOEMBED", "NOFRAMES", "PLAINTEXT", "NOSCRIPT"]);
++
++// Hoisted regexps; .test() avoids the match-array allocation of .match(),
++// and the *_ESCAPE_TEST fast paths skip the chained .replace() passes
++// (each of which scans and reallocates the whole string) for the common
++// case of content that needs no escaping.
++const TEXT_ESCAPE_TEST = /[&\u00a0<>]/;
++const SCRIPT_ESCAPE_TEST = /<\/|\/>/i;
++const ATTRIBUTE_ESCAPE_TEST = /[&\u00a0]/;
++const INVALID_ATTRIBUTE_NAME_TEST = /["'>/=]/;
++const INVALID_UNQUOTED_VALUE_TEST = /[ \t\n\f\r'"`=<>]/;
++const STARTS_WITH_SPACE_CHAR_TEST = /^[ \t\n\f\r]/;
+ 
+ export {
+ 	process
+ };
+ 
++// Serializes the document into an HTML string.
++// doc: the Document to serialize; compressHTML: when truthy, omit optional
++// tags and quotes where the HTML syntax allows it.
++// Returns the serialized HTML.
++// The serialized output is accumulated into a flat array of string parts and
++// joined once at the end, instead of concatenating strings up through the
++// recursion, which produces large intermediate rope structures on big pages.
+ function process(doc, compressHTML) {
++	const parts = [];
+ 	const docType = doc.doctype;
+-	let docTypeString = "";
+ 	if (docType) {
+-		docTypeString = "<!DOCTYPE " + docType.nodeName;
++		let docTypeString = "<!DOCTYPE " + docType.nodeName;
+ 		if (docType.publicId) {
+ 			docTypeString += " PUBLIC \"" + docType.publicId + "\"";
+ 			if (docType.systemId)
+@@ -73,117 +101,139 @@
+ 		if (docType.internalSubset)
+ 			docTypeString += " [" + docType.internalSubset + "]";
+ 		docTypeString += "> ";
++		parts.push(docTypeString);
+ 	}
+-	return docTypeString + serialize(doc.documentElement, compressHTML);
++	appendNode(parts, doc.documentElement, compressHTML, false, undefined, null);
++	return parts.join("");
+ }
+ 
+-function serialize(node, compressHTML, isSVG) {
+-	if (node.nodeType == Node_TEXT_NODE) {
+-		return serializeTextNode(node);
+-	} else if (node.nodeType == Node_COMMENT_NODE) {
+-		return serializeCommentNode(node);
+-	} else if (node.nodeType == Node_ELEMENT_NODE) {
+-		return serializeElement(node, compressHTML, isSVG);
++// Appends the serialization of node to parts.
++// parentTagName/parentElement describe the element the node was reached
++// from (undefined/null for the document element), so text nodes do not have
++// to re-derive them via parentNode.
++function appendNode(parts, node, compressHTML, isSVG, parentTagName, parentElement) {
++	const nodeType = node.nodeType;
++	if (nodeType == Node_TEXT_NODE) {
++		parts.push(getTextNodeContent(node, parentTagName, parentElement));
++	} else if (nodeType == Node_COMMENT_NODE) {
++		parts.push("<!--", node.textContent, "-->");
++	} else if (nodeType == Node_ELEMENT_NODE) {
++		appendElement(parts, node, compressHTML, isSVG);
+ 	}
+ }
+ 
+-function serializeTextNode(textNode) {
+-	const parentNode = textNode.parentNode;
+-	let parentTagName;
+-	if (parentNode && parentNode.nodeType == Node_ELEMENT_NODE) {
+-		parentTagName = getTagName(parentNode);
+-	}
+-	if (!parentTagName || TEXT_NODE_TAGS.includes(parentTagName)) {
+-		if ((parentTagName == "SCRIPT" && (!parentNode.type || parentNode.type == "text/javascript")) || parentTagName == "STYLE") {
+-			return textNode.textContent.replace(/<\//gi, "<\\/").replace(/\/>/gi, "\\/>");
++// Returns the escaped (or raw, inside script/style-like elements) text
++// content of textNode; parentTagName is the upper-cased tag name of
++// parentElement, or undefined when the parent is not an element.
++function getTextNodeContent(textNode, parentTagName, parentElement) {
++	const textContent = textNode.textContent;
++	if (!parentTagName || TEXT_NODE_TAGS.has(parentTagName)) {
++		if ((parentTagName == "SCRIPT" && (!parentElement.type || parentElement.type == "text/javascript")) || parentTagName == "STYLE") {
++			if (SCRIPT_ESCAPE_TEST.test(textContent)) {
++				return textContent.replace(/<\//gi, "<\\/").replace(/\/>/gi, "\\/>");
++			}
+ 		}
+-		return textNode.textContent;
++		return textContent;
++	} else if (TEXT_ESCAPE_TEST.test(textContent)) {
++		return textContent.replace(/&/g, "&amp;").replace(/\u00a0/g, "&nbsp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+ 	} else {
+-		return textNode.textContent.replace(/&/g, "&amp;").replace(/\u00a0/g, "&nbsp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
++		return textContent;
+ 	}
+ }
+ 
+-function serializeCommentNode(commentNode) {
+-	return "<!--" + commentNode.textContent + "-->";
+-}
+-
+-function serializeElement(element, compressHTML, isSVG) {
++function appendElement(parts, element, compressHTML, isSVG) {
+ 	const tagName = getTagName(element);
+-	const omittedStartTag = compressHTML && OMITTED_START_TAGS.find(omittedStartTag => tagName == getTagName(omittedStartTag) && omittedStartTag.accept(element));
+-	let content = "";
+-	if (!omittedStartTag || element.attributes.length) {
+-		content = "<" + tagName.toLowerCase();
+-		Array.from(element.attributes).forEach(attribute => content += serializeAttribute(attribute, element, compressHTML));
+-		content += ">";
++	const lowerTagName = tagName.toLowerCase();
++	const attributes = element.attributes;
++	let omittedStartTag;
++	if (compressHTML && !attributes.length) {
++		const acceptStartTagOmission = OMITTED_START_TAGS.get(tagName);
++		omittedStartTag = acceptStartTagOmission && acceptStartTagOmission(element);
++	}
++	if (!omittedStartTag) {
++		parts.push("<", lowerTagName);
++		for (let indexAttribute = 0; indexAttribute < attributes.length; indexAttribute++) {
++			appendAttribute(parts, attributes[indexAttribute], element, compressHTML);
++		}
++		parts.push(">");
+ 	}
+ 	if (tagName == "TEMPLATE" && !element.childNodes.length) {
+-		content += element.innerHTML;
++		parts.push(element.innerHTML);
+ 	} else {
+-		Array.from(element.childNodes).forEach(childNode => content += serialize(childNode, compressHTML, isSVG || tagName == "svg"));
++		// Note: comparing the upper-cased tag name to "svg" is preserved
++		// as-is from the previous implementation.
++		const childIsSVG = isSVG || tagName == "svg";
++		for (let childNode = element.firstChild; childNode; childNode = childNode.nextSibling) {
++			appendNode(parts, childNode, compressHTML, childIsSVG, tagName, element);
++		}
++	}
++	let omittedEndTag;
++	if (compressHTML) {
++		const acceptEndTagOmission = OMITTED_END_TAGS.get(tagName);
++		omittedEndTag = acceptEndTagOmission && acceptEndTagOmission(element.nextSibling, element);
+ 	}
+-	const omittedEndTag = compressHTML && OMITTED_END_TAGS.find(omittedEndTag => tagName == getTagName(omittedEndTag) && omittedEndTag.accept(element.nextSibling, element));
+-	if (isSVG || (!omittedEndTag && !VOID_TAG_NAMES.includes(tagName))) {
+-		content += "</" + tagName.toLowerCase() + ">";
++	if (isSVG || (!omittedEndTag && !VOID_TAG_NAMES.has(tagName))) {
++		parts.push("</", lowerTagName, ">");
+ 	}
+-	return content;
+ }
+ 
+-function serializeAttribute(attribute, element, compressHTML) {
++function appendAttribute(parts, attribute, element, compressHTML) {
+ 	const name = attribute.name;
+-	let content = "";
+-	if (!name.match(/["'>/=]/)) {
+-		let value = attribute.value;
+-		if (compressHTML && name == "class") {
+-			value = Array.from(element.classList).map(className => className.trim()).join(" ");
+-		}
+-		let simpleQuotesValue;
++	if (INVALID_ATTRIBUTE_NAME_TEST.test(name)) {
++		return;
++	}
++	let value = attribute.value;
++	if (compressHTML && name == "class") {
++		value = Array.from(element.classList).map(className => className.trim()).join(" ");
++	}
++	let simpleQuotesValue;
++	if (ATTRIBUTE_ESCAPE_TEST.test(value)) {
+ 		value = value.replace(/&/g, "&amp;").replace(/\u00a0/g, "&nbsp;");
+-		if (value.includes("\"")) {
+-			if (value.includes("'") || !compressHTML) {
+-				value = value.replace(/"/g, "&quot;");
+-			} else {
+-				simpleQuotesValue = true;
+-			}
++	}
++	if (value.includes("\"")) {
++		if (value.includes("'") || !compressHTML) {
++			value = value.replace(/"/g, "&quot;");
++		} else {
++			simpleQuotesValue = true;
+ 		}
+-		const invalidUnquotedValue = !compressHTML || value.match(/[ \t\n\f\r'"`=<>]/);
+-		content += " ";
+-		const namespaceURI = attribute.namespaceURI;
+-		const localName = attribute.localName || name;
+-		if (!namespaceURI) {
+-			content += name;
+-		} else if (namespaceURI == "http://www.w3.org/XML/1998/namespace") {
+-			content += "xml:" + localName;
+-		} else if (namespaceURI == "http://www.w3.org/2000/xmlns/") {
+-			if (localName === "xmlns") {
+-				content += "xmlns";
+-			} else {
+-				content += "xmlns:" + localName;
+-			}
+-		} else if (namespaceURI == "http://www.w3.org/1999/xlink") {
+-			content += "xlink:" + localName;
+-		} else if (attribute.prefix) {
+-			content += attribute.prefix + ":" + localName;
++	}
++	const invalidUnquotedValue = !compressHTML || INVALID_UNQUOTED_VALUE_TEST.test(value);
++	parts.push(" ");
++	const namespaceURI = attribute.namespaceURI;
++	const localName = attribute.localName || name;
++	if (!namespaceURI) {
++		parts.push(name);
++	} else if (namespaceURI == "http://www.w3.org/XML/1998/namespace") {
++		parts.push("xml:", localName);
++	} else if (namespaceURI == "http://www.w3.org/2000/xmlns/") {
++		if (localName === "xmlns") {
++			parts.push("xmlns");
+ 		} else {
+-			content += name;
++			parts.push("xmlns:", localName);
+ 		}
+-		if (value != "") {
+-			content += "=";
+-			if (invalidUnquotedValue) {
+-				content += simpleQuotesValue ? "'" : "\"";
+-			}
+-			content += value;
+-			if (invalidUnquotedValue) {
+-				content += simpleQuotesValue ? "'" : "\"";
+-			}
++	} else if (namespaceURI == "http://www.w3.org/1999/xlink") {
++		parts.push("xlink:", localName);
++	} else if (attribute.prefix) {
++		parts.push(attribute.prefix, ":", localName);
++	} else {
++		parts.push(name);
++	}
++	if (value != "") {
++		parts.push("=");
++		if (invalidUnquotedValue) {
++			parts.push(simpleQuotesValue ? "'" : "\"");
++		}
++		parts.push(value);
++		if (invalidUnquotedValue) {
++			parts.push(simpleQuotesValue ? "'" : "\"");
+ 		}
+ 	}
+-	return content;
+ }
+ 
+ function startsWithSpaceChar(textContent) {
+-	return Boolean(textContent.match(/^[ \t\n\f\r]/));
++	return STARTS_WITH_SPACE_CHAR_TEST.test(textContent);
+ }
+ 
+ function getTagName(element) {
+ 	return element.tagName && element.tagName.toUpperCase();
+-}
+\ No newline at end of file
++}

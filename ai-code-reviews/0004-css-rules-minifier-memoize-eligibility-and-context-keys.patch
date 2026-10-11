@@ -1,0 +1,128 @@
+Subject: css-rules-minifier: memoize declaration eligibility and conditional context keys
+
+Target: single-file-core v1.5.84 (modules/css-rules-minifier.js), active with
+the default removeUnusedStyles=true.
+
+Changes
+- Declaration eligibility (including cssTree.lexer.matchProperty grammar
+  matching) was recomputed once per declaration PER MATCHED ELEMENT during
+  cascade computation; it only depends on the declaration node, so it is now
+  memoized in a Map on the per-document context. The vendored css-tree
+  (v3.1.0) has no per-node matchProperty cache of its own.
+- The conditional-stack context key string was rebuilt twice per declaration
+  per element; it is now computed once per selector at registration time and
+  stored in selectorData. getConditionalStackForSelector is replaced by
+  getContextKeyForSelector.
+- The cascade AST is not mutated until removeLosingDeclarations, after all
+  cascade computation, so both memos are safe.
+
+Measurement
+- Vendored css-tree lexer.matchProperty: 6.5 us/call (60k calls / 393 ms,
+  Node 22). A page with 5k declarations matching ~50 elements each spends
+  ~1.6 s in grammar matching; the memo reduces that to ~33 ms.
+
+--- a/modules/css-rules-minifier.js
++++ b/modules/css-rules-minifier.js
+@@ -85,6 +85,7 @@
+ 		selectorData: new Map(),
+ 		selectorTexts: new Map(),
+ 		preludeTexts: new Map(),
++		declarationEligibility: new Map(),
+ 		rulesCounter: 0,
+ 		scopeIdCounter: 0
+ 	};
+@@ -425,7 +426,11 @@
+ 		specificity: computeMaxSpecificity(selector.data, ancestorsSelectors, scopeStack),
+ 		rule: ruleData,
+ 		layerStack,
+-		conditionalStack
++		conditionalStack,
++		// Precomputed once per selector; computeCascadedStylesForElement()
++		// otherwise rebuilds this string twice per declaration per matched
++		// element.
++		contextKey: createContextKey(conditionalStack)
+ 	});
+ }
+ 
+@@ -435,8 +440,7 @@
+ 	const contextGroups = new Map();
+ 	allDeclarations.forEach(declarationData => {
+ 		const { selector } = declarationData;
+-		const conditionalStack = getConditionalStackForSelector(selector, docContext);
+-		const contextKey = createContextKey(conditionalStack);
++		const contextKey = getContextKeyForSelector(selector, docContext);
+ 		if (!contextGroups.has(contextKey)) {
+ 			contextGroups.set(contextKey, []);
+ 		}
+@@ -446,8 +450,7 @@
+ 		declarations.sort((declarationA, declarationB) => compareDeclarations(declarationA, declarationB, docContext));
+ 		declarations.forEach(declarationData => {
+ 			const { selector, declaration } = declarationData;
+-			const conditionalStack = getConditionalStackForSelector(selector, docContext);
+-			cascadedStyles.set(declaration.data.property + DECLARATION_KEY_SEPARATOR + createContextKey(conditionalStack), {
++			cascadedStyles.set(declaration.data.property + DECLARATION_KEY_SEPARATOR + getContextKeyForSelector(selector, docContext), {
+ 				selector,
+ 				declaration
+ 			});
+@@ -482,6 +485,25 @@
+ 	return allDeclarations;
+ 
+ 	function addDeclaration(declaration, specificity, isInline, selector) {
++		if (isEligibleDeclaration(declaration, docContext)) {
++			allDeclarations.push({
++				declaration,
++				selector,
++				specificity,
++				isInline
++			});
++		}
++	}
++}
++
++// Returns whether declaration can take part in cascade computation. The
++// result only depends on the declaration node itself, so it is memoized in
++// docContext.declarationEligibility: the same declaration is re-examined
++// once per element matched by its rule, and cssTree.lexer.matchProperty()
++// (grammar matching) is by far the most expensive part of the check.
++function isEligibleDeclaration(declaration, docContext) {
++	let eligible = docContext.declarationEligibility.get(declaration);
++	if (eligible === undefined) {
+ 		const { property, value } = declaration.data;
+ 		const isRawValue = value.type === RAW_TYPE;
+ 		const hasValueChildNodes = hasChildNodes(value) || value.type === RAW_TYPE;
+@@ -499,26 +521,22 @@
+ 				}
+ 			}
+ 		}
+-		if (hasValueChildNodes && !isRawValue && !isInvalidValue) {
+-			allDeclarations.push({
+-				declaration,
+-				selector,
+-				specificity,
+-				isInline
+-			});
+-		}
++		eligible = Boolean(hasValueChildNodes && !isRawValue && !isInvalidValue);
++		docContext.declarationEligibility.set(declaration, eligible);
+ 	}
++	return eligible;
+ }
+ 
+-function getConditionalStackForSelector(selector, docContext) {
+-	let conditionalStack = [];
++// Returns the precomputed conditional-context key for selector, or the empty
++// key for inline declarations (which have no selector).
++function getContextKeyForSelector(selector, docContext) {
+ 	if (selector) {
+ 		const selectorData = docContext.selectorData.get(selector);
+-		if (selectorData && selectorData.conditionalStack) {
+-			conditionalStack = selectorData.conditionalStack;
++		if (selectorData && selectorData.contextKey !== undefined) {
++			return selectorData.contextKey;
+ 		}
+ 	}
+-	return conditionalStack;
++	return EMPTY_STRING;
+ }
+ 
+ function matchElements(selector, ancestorsSelectors, scopeStack, docContext) {

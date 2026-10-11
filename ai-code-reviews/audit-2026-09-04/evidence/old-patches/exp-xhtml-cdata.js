@@ -1,0 +1,12 @@
+import { JSDOM } from "npm:jsdom@25";
+const { window } = new JSDOM("");
+const xhtml = `<?xml version="1.0"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title><style type="text/css"><![CDATA[ body { color: red } ]]></style><script type="text/javascript"><![CDATA[ if (a < b && c) {} ]]></script></head><body><?php echo 1 ?><p>x<![CDATA[ <raw> ]]>y</p></body></html>`;
+const doc = new window.DOMParser().parseFromString(xhtml, "application/xhtml+xml");
+console.log("parsererror?", !!doc.querySelector("parsererror"));
+console.log("style child types:", Array.from(doc.querySelector("style").childNodes).map(n => n.nodeType));
+console.log("body child types:", Array.from(doc.body.childNodes).map(n => n.nodeType + ":" + n.nodeName));
+const ser = await import("/tmp/claude-1000/-home-at-code-chrome-SingleFile/a4d63252-62f1-4956-ab4c-6d8c2ccfef7d/scratchpad/single-file-core/modules/html-serializer.js");
+const serP = await import("/tmp/claude-1000/-home-at-code-chrome-SingleFile/a4d63252-62f1-4956-ab4c-6d8c2ccfef7d/scratchpad/audit/P0/core-patched/modules/html-serializer.js");
+console.log("ORIG   :", ser.process(doc, false));
+console.log("PATCHED:", serP.process(doc, false));
+console.log("outerHTML:", doc.documentElement.outerHTML);

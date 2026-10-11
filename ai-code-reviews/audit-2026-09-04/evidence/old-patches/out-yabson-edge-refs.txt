@@ -1,0 +1,7 @@
+[serialize] 1MB bytes: orig 37/26 ms, patched 30/25 ms, outBytes=1084834, identical=YES, patched-deterministic=true
+[roundtrip] 1MB bytes: content equal=true title=true resources=200/200 img0=true
+[append] edge cases across chunkSize 16/17/64/1024 and 23 values: ALL IDENTICAL (chunk lengths + bytes + parse)
+[refs] 2500 resources x2 lists: patched serialize 240 ms
+[refs] 5000 resources x2 lists: patched serialize 584 ms
+[refs] 10000 resources x2 lists: patched serialize 1809 ms
+[refs] 20000 resources x2 lists: patched serialize 6530 ms

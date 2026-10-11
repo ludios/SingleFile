@@ -1,0 +1,4 @@
+[serialize] 128MB string: orig 1830/1671 ms, patched 352/481 ms, outBytes=142149142, identical=YES, patched-deterministic=true
+[roundtrip] 128MB string: content equal=true title=true resources=200/200 img0=true
+[serialize] 128MB bytes: orig 1401/1182 ms, patched 245/108 ms, outBytes=134253986, identical=YES, patched-deterministic=true
+[roundtrip] 128MB bytes: content equal=true title=true resources=200/200 img0=true

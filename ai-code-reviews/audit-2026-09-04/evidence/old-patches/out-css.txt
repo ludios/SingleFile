@@ -1,0 +1,8 @@
+[css] elements=5000 rules~1500 declarations~6933 cssBytes=183913
+[time] css-rules-minifier orig: 29012 ms stats={"processed":8673,"discarded":457} outBytes=98781
+[time] css-rules-minifier patched: 8162 ms stats={"processed":8673,"discarded":457} outBytes=98781
+[time] css-rules-minifier patched: 7404 ms stats={"processed":8673,"discarded":457} outBytes=98781
+[time] css-rules-minifier orig: 28504 ms stats={"processed":8673,"discarded":457} outBytes=98781
+[identity] css-rules-minifier output: IDENTICAL (98781 chars), stats equal=true
+[determinism] orig run1==run2: true; patched run1==run2: true
+[time] best-of-2: orig=28504 ms patched=7404 ms

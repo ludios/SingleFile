@@ -1,0 +1,8 @@
+[page] elements=22519 order=po
+[time] preProcessDoc orig=19182 ms patched=14826 ms (jsdom; getComputedStyle dominates)
+[identity] outerHTML: IDENTICAL (2229270)
+[identity] shadowHTML: IDENTICAL (9764)
+[identity] info: IDENTICAL (18498)
+[identity] trackIds: IDENTICAL (1)
+[identity] markedElements (25911 vs 25911): IDENTICAL
+[marks] hidden 13115/13115 kept 23/23 removed 11405/11405 preserved-space 421/421

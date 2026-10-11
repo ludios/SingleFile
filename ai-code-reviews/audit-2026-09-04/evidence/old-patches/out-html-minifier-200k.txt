@@ -1,0 +1,7 @@
+[page] seed=42 approxNodes=220032 actualNodes=195929 htmlBytes=4662814 maxDepth=36 jsdomParseMs=11848
+[time-first] html-minifier orig=1411 ms patched=922 ms
+[identity] html-minifier then serialize(compressHTML=false): IDENTICAL (4297189 chars)
+[identity] html-minifier then serialize(compressHTML=true): IDENTICAL (4067822 chars)
+[counts] orig={"c":195601,"t":115416,"attrs":109406} patched={"c":195601,"t":115416,"attrs":109406}
+[time] html-minifier orig: median 1435 ms (runs: 1950,1352,1435)
+[time] html-minifier patched: median 941 ms (runs: 962,889,941)

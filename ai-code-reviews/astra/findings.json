@@ -1,0 +1,681 @@
+[
+  {
+    "id": "F01",
+    "title": "Scoped CSS gets the wrong specificity and omits scoping proximity",
+    "category": "CSS pruning",
+    "severity": "High",
+    "evidence": "cascade-results.json: scope_specificity, scope_proximity",
+    "locations": [
+      "single-file-core/modules/css-specificity.js:93-98",
+      "single-file-core/modules/css-specificity.js:142-168",
+      "single-file-core/modules/css-rules-minifier.js:449-461",
+      "single-file-core/modules/css-rules-minifier.js:722-751"
+    ],
+    "trigger": "removeUnusedStyles=true; enabled in the uploaded extension defaults.",
+    "observation": "For `.x{color:blue}@scope(body){p{color:red}}`, a p.x changes from blue to red. In a second fixture, a closer inner scope loses to a later outer scope: red changes to blue. These are live Chromium computed-color comparisons before capture and after reparsing the saved core output.",
+    "cause": "The specificity calculation adds a class-level increment for a scope stack. The winner comparison then has no per-element scoping-distance step. A scope boundary does not itself add selector specificity, and proximity is a separate cascade criterion [S1].",
+    "recommendation": "Keep selector specificity, scope roots/limits, and per-element proximity separate. Until that model is reliable, retain competing declarations whenever scoped rules participate; retaining only the incorrectly chosen scoped winner is insufficient.",
+    "regression": "Both fixtures, with inner/outer source order swapped, equal and unequal specificity, explicit :scope, and !important.",
+    "qualification": "The explicit :scope branch also increments the type component rather than the pseudo-class component. That arithmetic issue is source-verified; the explicit-:scope browser fixture was a passing control, not another demonstrated rendering failure."
+  },
+  {
+    "id": "F02",
+    "title": "Cascade-layer ordering conflates anonymous layers and misorders nested/conditional layers",
+    "category": "CSS pruning",
+    "severity": "High",
+    "evidence": "cascade-results.json: nested_layers, anonymous_layers, conditional_layer_order",
+    "locations": [
+      "single-file-core/modules/css-rules-minifier.js:141-152",
+      "single-file-core/modules/css-rules-minifier.js:187-226",
+      "single-file-core/modules/css-rules-minifier.js:768-805",
+      "single-file-core/modules/css-rules-minifier.js:982-984"
+    ],
+    "trigger": "removeUnusedStyles=true and layered CSS.",
+    "observation": "Three independent before/after failures: declarations directly in a parent layer versus a nested layer, red→blue; two anonymous layers with conflicting specificity, blue→red; and a layer-order statement inside @media not all, red→blue. The valid winning declaration is deleted in each case.",
+    "cause": "The implementation represents layers as names/stacks rather than a complete ordered layer tree. Anonymous layers share a placeholder; a longer nested stack is treated as higher priority; conditional declarations can establish order outside their active context. CSS assigns distinct identity to anonymous layers and an implicit final sublayer to direct declarations [S2].",
+    "recommendation": "Build a layer tree with unique anonymous IDs, proper implicit sublayers, activation context, and normal/important ordering. Preserve all potentially relevant candidates when a layer relationship cannot be resolved.",
+    "regression": "Named, anonymous, nested, and conditional layer combinations under both normal and important declarations. Include the existing passing empty-layer-order fixture.",
+    "qualification": ""
+  },
+  {
+    "id": "F03",
+    "title": "revert-layer loses the declarations it needs to revert to",
+    "category": "CSS pruning",
+    "severity": "High",
+    "evidence": "cascade-results.json: revert_layer",
+    "locations": [
+      "single-file-core/modules/css-rules-minifier.js:464-488",
+      "single-file-core/modules/css-rules-minifier.js:842-868"
+    ],
+    "trigger": "removeUnusedStyles=true with a rollback declaration.",
+    "observation": "`@layer a{p{color:red}}@layer b{p{color:revert-layer}}` changes from red to black. The output retains revert-layer but deletes the earlier red declaration.",
+    "cause": "A single-winning-declaration model treats rollback as an ordinary final value. In fact, its behavior depends on declarations at lower cascade precedence [S2].",
+    "recommendation": "Model rollback dependencies or conservatively retain the affected property declarations across layers. Extend the policy to other rollback constructs rather than special-casing this one fixture.",
+    "regression": "Nested layers, important declarations, revert-layer through variable substitution, and ordinary values next to rollback values.",
+    "qualification": ""
+  },
+  {
+    "id": "F04",
+    "title": "Invalid CSS declarations incorrectly eliminate valid fallback declarations",
+    "category": "CSS pruning",
+    "severity": "High",
+    "evidence": "cascade-results.json: invalid_identifier, invalid_function",
+    "locations": [
+      "single-file-core/modules/css-rules-minifier.js:516-541",
+      "single-file-core/modules/css-rules-minifier.js:842-868"
+    ],
+    "trigger": "removeUnusedStyles=true; invalid/unsupported values coexist with valid fallback values.",
+    "observation": "Both `p{color:red;color:not-a-real-color}` and `p{color:red;color:rgb(1,2,3,4,5)}` change red→black after capture. The valid red fallback disappears.",
+    "cause": "Eligibility checking handles only limited AST shapes. A one-token Identifier or Function can bypass full property-value validation and be selected as the winner, causing a valid predecessor to be removed.",
+    "recommendation": "Use browser-compatible declaration eligibility and a conservative policy for uncertain syntax. Do not assume an AST that parses is a supported, valid declaration, and do not erase fallbacks merely because a newer-looking token appears later.",
+    "regression": "Invalid identifiers, invalid function arity, unsupported functions, vendor fallbacks, shorthand/longhand overlap, and custom-property substitution.",
+    "qualification": ""
+  },
+  {
+    "id": "F05",
+    "title": "Inlining @import drops layer and supports qualifiers",
+    "category": "CSS rewriting",
+    "severity": "High",
+    "evidence": "css-state-results.json: import_*; deep-results.json: import_layer, import_false_supports",
+    "locations": [
+      "single-file-core/core/lib/processor-helper-inline.js:183-239"
+    ],
+    "trigger": "Inline HTML capture with @import using layer, layer(name), or supports(...). Not dependent on unused-style pruning.",
+    "observation": "Named and anonymous layer wrappers disappear. supports() disappears too, including a false condition; a media suffix survives as @media. A layer fixture produces red instead of the expected unlayered blue; a false-supports import becomes active red CSS.",
+    "cause": "The code looks for qualifier AST node names/shapes that do not match the pinned parser representation. It consequently emits imported declarations without their layer or support constraints.",
+    "recommendation": "Interpret the actual import-prelude AST and preserve all qualifier semantics, including anonymous-layer identity and nested import ordering. Treat unsupported prelude forms conservatively.",
+    "regression": "All four recorded import forms, false and true supports conditions, relative resources, nested imports, and competing unlayered rules.",
+    "qualification": "Network responses were fixtures. The pre-capture browser did not fetch a real remote imported sheet; wrapper loss is directly observed, and the expected layer outcome follows the cascade. The false-supports fixture and saved computed colors provide additional evidence."
+  },
+  {
+    "id": "F06",
+    "title": "Resource discovery skips @scope and @keyframes blocks",
+    "category": "Resource completeness",
+    "severity": "High",
+    "evidence": "css-state-results.json and archive-results.json: @scope and @keyframes fixtures",
+    "locations": [
+      "single-file-core/core/lib/processor-helper-common.js:179-198"
+    ],
+    "trigger": "A CSS URL occurs inside a declaration-bearing at-rule that is not in the recursion whitelist.",
+    "observation": "The ordinary-rule control downloads and embeds img.svg. The same URL inside @scope or @keyframes causes zero resource requests and remains a remote URL in the saved CSS. This reproduces in both inline and compressed core output.",
+    "cause": "The recursive walker descends into a small list of at-rules (media/supports/layer/container), instead of traversing the supported declaration-bearing CSS grammar.",
+    "recommendation": "Use a grammar-aware traversal that visits declarations under all supported grouping and keyframe rules. Keep context for conditions and base URLs; do not equate rules irrelevant to pruning with rules irrelevant to resource collection.",
+    "regression": "Offline capture/reopen assertions for nested @scope, standard/prefixed keyframes, combinations with layers and supports, and unknown future grouping rules.",
+    "qualification": ""
+  },
+  {
+    "id": "F07",
+    "title": "String-form image-set URLs are never collected",
+    "category": "Resource completeness",
+    "severity": "High",
+    "evidence": "css-state-results.json and archive-results.json: image-set fixture",
+    "locations": [
+      "single-file-core/core/lib/processor-helper-common.js:628-630"
+    ],
+    "trigger": "CSS uses image-set(\"image.svg\" 1x), rather than url() inside image-set().",
+    "observation": "No download is attempted; the original remote URL remains in both inline and compressed saved output.",
+    "cause": "The extractor recognizes only AST Url nodes. CSS image-set also permits a string in an image-source slot [S3].",
+    "recommendation": "Recognize grammar-defined resource-bearing string slots as well as Url nodes. Do not rewrite every arbitrary CSS string: generated content and other literal strings are not URLs.",
+    "regression": "String and url() candidates, multiple resolutions, type() hints, relative paths, commas/escapes, and non-resource strings that must remain unchanged.",
+    "qualification": ""
+  },
+  {
+    "id": "F08",
+    "title": "Font unicode-range filtering uses UTF-16 code units instead of code points",
+    "category": "Font fidelity",
+    "severity": "High",
+    "evidence": "font-fetch-results.json: supplementary; bmp_control is the passing control",
+    "locations": [
+      "single-file-core/modules/css-fonts-minifier.js:124",
+      "single-file-core/modules/css-fonts-minifier.js:292-305",
+      "single-file-core/modules/css-fonts-minifier.js:586-608"
+    ],
+    "trigger": "removeUnusedFonts=true with a unicode-range-restricted font covering supplementary-plane characters.",
+    "observation": "A face covering U+1F600 is deleted when the page text is 😀. A BMP U+0041 face used by A is retained.",
+    "cause": "Array.from iterates strings by code point, but charCodeAt(0) then takes only the first UTF-16 code unit of each resulting string. That does not match the Unicode code-point range [S7].",
+    "recommendation": "Use codePointAt(0) and keep code-point semantics throughout range matching. Preserve a face when glyph-use evidence is incomplete.",
+    "regression": "Emoji, supplementary CJK, musical symbols, BMP controls, range lists and wildcards, and mixed-plane strings.",
+    "qualification": "This is a browser component test of font-face retention, not a pixel comparison using a downloaded real font. usedFonts=[] deliberately isolates the unicode-range filter from family pruning."
+  },
+  {
+    "id": "F09",
+    "title": "The font glyph inventory omits visible input values and placeholders",
+    "category": "Font fidelity",
+    "severity": "High",
+    "evidence": "font-fetch-results.json: input_value, input_placeholder",
+    "locations": [
+      "single-file-core/modules/css-fonts-minifier.js:83-91",
+      "single-file-core/modules/css-fonts-minifier.js:124",
+      "single-file-core/modules/css-fonts-minifier.js:292-305"
+    ],
+    "trigger": "removeUnusedFonts=true and a font subset is needed only by a control value or placeholder.",
+    "observation": "Faces covering U+0041 are deleted for both an input displaying A and an input with placeholder A.",
+    "cause": "The document text inventory relies on body.innerText, which does not include these rendered control strings. Family-use information cannot repair a later empty glyph-coverage inventory.",
+    "recommendation": "Include rendered control text and other relevant non-text-node sources, or retain subsets when coverage is unknown. Preserve distinctions between actual values and placeholders that are not currently displayed.",
+    "regression": "Input types, textarea/select state, value changes since initial markup, visible/hidden placeholders, and fonts used only in controls.",
+    "qualification": "Component evidence isolates font retention; it does not assert every control on a real page loses every font."
+  },
+  {
+    "id": "F10",
+    "title": "Generated-content extraction lowercases case-sensitive strings",
+    "category": "Font fidelity",
+    "severity": "Medium",
+    "evidence": "font-fetch-results.json: generated_uppercase; generated_lowercase_control passes",
+    "locations": [
+      "single-file-core/modules/css-fonts-minifier.js:393-400",
+      "single-file-core/modules/css-fonts-minifier.js:563-580"
+    ],
+    "trigger": "removeUnusedFonts=true; a face is needed by an uppercase generated-content string.",
+    "observation": "For p::before with content:\"A\", the U+0041 font face is deleted. The corresponding lowercase a/U+0061 control survives.",
+    "cause": "A shared declaration-value reader lowercases values, including generated string data. The glyph inventory therefore records a instead of A.",
+    "recommendation": "Separate case-insensitive keyword normalization from extraction of literal content. Preserve string case and decode CSS escapes without folding the result.",
+    "regression": "Upper/lowercase generated content, escaped code points, non-ASCII scripts, and content assembled from multiple values.",
+    "qualification": ""
+  },
+  {
+    "id": "F11",
+    "title": "Shadow-root adopted stylesheets are reconstructed in the wrong order",
+    "category": "Shadow DOM and CSSOM",
+    "severity": "High",
+    "evidence": "deep-results.json: shadow_order; css-state-results.json: shadow_adopted_order",
+    "locations": [
+      "single-file-core/core/helper.js:426-445",
+      "single-file-core/core/index.js:1421-1440"
+    ],
+    "trigger": "A shadow root has ordinary style elements and adoptedStyleSheets whose rules compete.",
+    "observation": "A live root with ordinary red CSS and adopted blue CSS is blue. The saved root puts the adopted blue style before the ordinary red style and becomes red when reconstructed.",
+    "cause": "The insertion code appends adopted-sheet styles to the template before appending the captured shadow content. Final stylesheet ordering places adopted sheets after ordinary sheets [S4].",
+    "recommendation": "Reconstruct ordinary content first, then adopted sheets in their original array order. Preserve sheet order independently of resource-fetch completion order.",
+    "regression": "Multiple ordinary/adopted sheets, repeated/shared sheet instances, nested shadow roots, and important/layered declarations.",
+    "qualification": "The probe uses a real constructed CSSStyleSheet and mimics the existing main-world adopted-sheet hook response. It does not deploy the extension hook end to end."
+  },
+  {
+    "id": "F12",
+    "title": "CSSOM edits are lost in shadow roots and when a stylesheet becomes empty",
+    "category": "Shadow DOM and CSSOM",
+    "severity": "High",
+    "evidence": "css-state-results.json: shadow_cssom; deep-results.json: empty_cssom_sheet",
+    "locations": [
+      "single-file-core/core/helper.js:442",
+      "single-file-core/core/helper.js:721-743",
+      "single-file-core/core/index.js:705-716"
+    ],
+    "trigger": "CSS rules have been changed through CSSOM rather than by editing the style element text.",
+    "observation": "In a shadow root, insertRule into an originally empty style produces an empty saved style. In the document, deleting the last rule from an originally red style changes the live page to black, but capture restores red.",
+    "cause": "Document stylesheet collection does not recursively snapshot ordinary shadow-root sheets, while shadow content is taken from innerHTML. Separately, a captured empty stylesheet string is rejected by a truthiness guard, allowing stale markup to survive.",
+    "recommendation": "Collect stylesheet state per DocumentOrShadowRoot. Distinguish missing data from a present empty string. Carry immutable snapshot identity/order instead of inferring current CSS from original element text.",
+    "regression": "insertRule/deleteRule/replaceSync, all-rules-deleted, initially empty styles, document and nested shadow roots, and dynamic linked-sheet changes.",
+    "qualification": "Linked-sheet CSSOM edits are a follow-up coverage target, not an additional demonstrated variant in this report."
+  },
+  {
+    "id": "F13",
+    "title": "delegatesFocus is lost because producer and consumer disagree on the key",
+    "category": "Shadow DOM and CSSOM",
+    "severity": "Medium",
+    "evidence": "css-state-results.json: shadow_flags",
+    "locations": [
+      "single-file-core/core/helper.js:444",
+      "single-file-core/core/index.js:1414-1416"
+    ],
+    "trigger": "Capturing a shadow root created with delegatesFocus=true.",
+    "observation": "The output preserves clonable and serializable flags but omits shadowrootdelegatesfocus.",
+    "cause": "The snapshot writes delegateFocus; reconstruction reads delegatesFocus.",
+    "recommendation": "Use one shared schema/key for capture and restoration, preferably validated or typed, and round-trip all root flags.",
+    "regression": "Open and closed roots; all combinations of delegatesFocus, clonable, and serializable; keyboard focus behavior after reopen.",
+    "qualification": ""
+  },
+  {
+    "id": "F14",
+    "title": "Disabled stylesheets become enabled when reopened",
+    "category": "Shadow DOM and CSSOM",
+    "severity": "High",
+    "evidence": "deep-results.json: disabled_sheet",
+    "locations": [
+      "single-file-core/core/helper.js:721-738",
+      "single-file-core/core/index.js:705-722"
+    ],
+    "trigger": "A stylesheet has been disabled through its CSSOM state.",
+    "observation": "A red stylesheet with sheet.disabled=true leaves the live fixture black. The saved markup re-enables that red rule; reopen is red.",
+    "cause": "The capture path skips reading a disabled sheet but leaves its active-looking source element in the saved DOM. Disabled state is not represented in the reconstructed sheet.",
+    "recommendation": "Capture the enabled/disabled state explicitly. For a static snapshot, remove or make disabled sheets inert rather than emitting them active; for interactive restoration, restore state through a deliberate metadata mechanism.",
+    "regression": "Disabled ordinary and linked sheets, alternate sheets, media state, toggled states, and disabled adopted sheets.",
+    "qualification": "The executed fixture uses an ordinary style element. Other sheet categories are proposed regression coverage, not separately proven failures."
+  },
+  {
+    "id": "F15",
+    "title": "MathML stops state capture and can erase nested HTML input values",
+    "category": "DOM and form fidelity",
+    "severity": "High",
+    "evidence": "css-state-results.json: mathml_resource",
+    "locations": [
+      "single-file-core/core/helper.js:383-386",
+      "single-file-core/core/index.js:991-1003"
+    ],
+    "trigger": "HTML content lives under a MathML integration point such as annotation-xml encoding=\"text/html\".",
+    "observation": "An input with an initial value and a live edited value is saved as an input with no value. An adjacent image is nevertheless fetched and embedded.",
+    "cause": "The recursive capture walk admits only HTMLElement and SVGElement children, so a MathMLElement cuts off traversal. A later broad input query assumes capture markers exist and treats a missing marker as an empty value.",
+    "recommendation": "Traverse every element namespace and apply namespace-specific handling inside the traversal. Distinguish unavailable captured state from a deliberately empty value.",
+    "regression": "MathML integration points, HTML controls nested under MathML, empty versus missing capture markers, and neighboring resources.",
+    "qualification": "This is not evidence that all MathML resources are omitted: the image control demonstrates that the later global resource query still finds the image."
+  },
+  {
+    "id": "F16",
+    "title": "Raw-text script rewriting changes valid JavaScript",
+    "category": "HTML serialization",
+    "severity": "High",
+    "evidence": "serialization-results.json: script_rewrite, core_script, core_raw_script",
+    "locations": [
+      "single-file-core/modules/html-serializer.js:90-103"
+    ],
+    "trigger": "Classic inline scripts are retained: blockScripts=false. The uploaded extension defaults block scripts.",
+    "observation": "One serializer pass turns valid `window.x = /a/>0;` into an unterminated regexp. Across the full core pipeline, `window.raw_fixture = String.raw` followed by a template containing /> returns two extra backslashes in the saved program. The latter directly demonstrates a changed runtime value, not only changed source text.",
+    "cause": "Blanket replacements of </ and /> are applied to JavaScript source without lexical context. Repeated serialization passes apply the mutation again.",
+    "recommendation": "Do not globally escape slashes in script text. Use HTML raw-text-aware handling that preserves JavaScript semantics, or externalize retained scripts when a safe inline representation cannot be guaranteed. Removing the /> replacement fixes that specific case, not every raw-text hazard.",
+    "regression": "Regexp literals, division operators, ordinary and raw template strings, escaped backslashes, end-tag-like strings, and repeated capture/serialize/reparse cycles.",
+    "qualification": "The regexp fixture has a syntax error after one component pass; the full core output has a different number of backslashes and must not be described as the same syntax error. The String.raw fixture supplies the end-to-end semantic failure."
+  },
+  {
+    "id": "F17",
+    "title": "Foreign-content serialization incorrectly applies HTML raw-text rules",
+    "category": "HTML serialization",
+    "severity": "High",
+    "evidence": "deep-results.json: svg_raw_text",
+    "locations": [
+      "single-file-core/modules/html-serializer.js:90-103",
+      "single-file-core/modules/html-serializer.js:110-127",
+      "single-file-core/modules/html-serializer.js:187-189"
+    ],
+    "trigger": "SVG style text contains text that requires foreign-content escaping, including entity-like strings and markup-like angle brackets.",
+    "observation": "A style text fixture intended to contain `.a::after{content:\"&amp; <circle>\"}` emerges from the full core pipeline as `.a::after{content:\"& \"}`. Literal text is decoded or parsed away.",
+    "cause": "Text serialization selects raw-text treatment by tag name rather than namespace. There is also an SVG-mode test comparing an uppercased tag name with lowercase svg; correcting that comparison alone does not supply namespace-aware text handling.",
+    "recommendation": "Use namespaceURI and correct HTML/SVG/MathML integration-point behavior for element and text serialization. Keep raw-text rules limited to the appropriate HTML elements.",
+    "regression": "SVG style/script text, entity-like strings, angle brackets, foreignObject and MathML HTML integration points, and repeated serialization.",
+    "qualification": "A simpler ampersand-only SVG fixture passes; the stronger markup-like-text fixture is the actual failure. This report does not claim all lowercased SVG tag names are broken, because HTML parsing adjusts many SVG names."
+  },
+  {
+    "id": "F18",
+    "title": "Leading line feeds disappear from pre and textarea during round trips",
+    "category": "HTML serialization",
+    "severity": "Medium",
+    "evidence": "serialization-results.json: pre_newline, core_newline",
+    "locations": [
+      "single-file-core/modules/html-serializer.js:110-127",
+      "single-file-core/core/helper.js:805-822"
+    ],
+    "trigger": "A pre or textarea begins with a literal line feed in its DOM text.",
+    "observation": "A pre whose DOM text is newline+hello becomes hello after serialize/reparse. The full core fixture also loses leading whitespace; textarea output still contains a leading line feed that the next HTML parse consumes.",
+    "cause": "The HTML parser ignores one initial line feed in these elements [S5]. Multiple serialization/reparse boundaries must account for that parsing behavior; simply returning outerHTML is not a lossless DOM snapshot for this case.",
+    "recommendation": "Preserve the desired leading text across every HTML parsing boundary, with explicit compensation where required. Verify DOM text/value after final reopening, not just serialized markup.",
+    "regression": "Zero, one, and multiple leading line feeds; pre and textarea; CR/LF normalization; intermediate parses; and compression both enabled and disabled.",
+    "qualification": ""
+  },
+  {
+    "id": "F19",
+    "title": "hidden=\"until-found\" is collapsed into ordinary hidden",
+    "category": "HTML minification",
+    "severity": "High",
+    "evidence": "serialization-results.json: hidden, core_hidden",
+    "locations": [
+      "single-file-core/modules/html-minifier.js:27-69",
+      "single-file-core/modules/html-minifier.js:152-158"
+    ],
+    "trigger": "compressHTML=true; enabled in the uploaded extension defaults.",
+    "observation": "The saved element has bare hidden rather than hidden=\"until-found\".",
+    "cause": "hidden is included in a boolean-attribute list, although it is an enumerated attribute with distinct Hidden and Hidden Until Found states [S6]. The rewrite removes find-in-page/fragment reveal behavior.",
+    "recommendation": "Preserve the enumerated value and audit the boolean-attribute table against the actual grammar rather than historical assumptions.",
+    "regression": "hidden, hidden=\"\", hidden=\"hidden\", hidden=\"until-found\", invalid values, and reveal behavior after reopening.",
+    "qualification": "Other removal options may independently remove hidden content. The isolated fixture disables those effects so the minifier change itself is demonstrated."
+  },
+  {
+    "id": "F20",
+    "title": "white-space: break-spaces is not protected from whitespace collapse",
+    "category": "HTML minification",
+    "severity": "Medium",
+    "evidence": "css-state-results.json: break_spaces",
+    "locations": [
+      "single-file-core/core/helper.js:403-407",
+      "single-file-core/modules/html-minifier.js:171-195"
+    ],
+    "trigger": "compressHTML=true and computed white-space preserves spaces without starting with pre.",
+    "observation": "The live text a followed by three spaces and b is saved with a single space despite white-space:break-spaces.",
+    "cause": "The capture marker checks only whiteSpace.startsWith(\"pre\"). The minifier then collapses text that was not marked.",
+    "recommendation": "Base preservation on the actual computed whitespace-collapse behavior, including inherited values and modern longhands/keyword combinations, not a keyword prefix.",
+    "regression": "break-spaces, pre/pre-wrap/pre-line controls, inherited whitespace, tabs/newlines, and inline descendants.",
+    "qualification": ""
+  },
+  {
+    "id": "F21",
+    "title": "Removing empty attributes changes selectors and language inheritance",
+    "category": "HTML minification",
+    "severity": "Medium",
+    "evidence": "css-state-results.json: css_empty_class; serialization-results.json: empty_lang",
+    "locations": [
+      "single-file-core/modules/html-minifier.js:74-90",
+      "single-file-core/modules/html-minifier.js:213-222"
+    ],
+    "trigger": "compressHTML=true with an apparently empty attribute that is semantically observable.",
+    "observation": "A p with class=\"\" matched by [class] loses the attribute, so the selector no longer applies. A child lang=\"\" under lang=\"en\" loses its explicit empty language value.",
+    "cause": "The safe-to-remove list treats empty attributes as equivalent to absence. Presence selectors and inherited/overriding attribute semantics make that assumption false.",
+    "recommendation": "Prefer retaining empty attributes in archival output. Any removal optimization needs a semantics-aware proof covering CSS selectors and the element/attribute definition.",
+    "regression": "Presence/exact-value attribute selectors, language boundaries, empty versus absent class/id/style, and retained scripts observing attributes.",
+    "qualification": ""
+  },
+  {
+    "id": "F22",
+    "title": "Unicode trimming changes actual class names",
+    "category": "HTML minification",
+    "severity": "Medium",
+    "evidence": "serialization-results.json: class_nbsp",
+    "locations": [
+      "single-file-core/modules/html-serializer.js:136-137"
+    ],
+    "trigger": "Class tokens contain non-ASCII whitespace such as a leading non-breaking space.",
+    "observation": "The class tokens [\"a b\", \" c\"] become [\"a b\", \"c\"]. This is a change of token identity, not only formatting.",
+    "cause": "The serializer maps trim() over DOMTokenList entries. These entries are already tokenized using the DOM class-token rules; broader Unicode trimming removes characters that belong to the class name.",
+    "recommendation": "Do not trim classList tokens. Preserve attribute bytes when exact attribute-value selectors matter, or at minimum preserve the exact token strings.",
+    "regression": "Non-breaking spaces and other non-ASCII space characters at token boundaries, escaped CSS selectors, and ordinary ASCII-separated controls.",
+    "qualification": ""
+  },
+  {
+    "id": "F23",
+    "title": "Text decoding strips every interior U+FEFF",
+    "category": "Text fidelity",
+    "severity": "Medium",
+    "evidence": "serialization-results.json: interior_bom",
+    "locations": [
+      "single-file-core/core/util.js:353-378"
+    ],
+    "trigger": "A fetched text resource contains U+FEFF within its content.",
+    "observation": "The supplied text a+U+FEFF+b is returned as ab.",
+    "cause": "After decoding, the implementation globally removes U+FEFF instead of limiting encoding-signature handling to an actual leading BOM.",
+    "recommendation": "Keep interior characters. Rely on well-defined decoder BOM handling and separate a leading encoding signature from characters in the decoded document.",
+    "regression": "Leading BOM, interior/repeated U+FEFF, multiple encodings, CSS strings, script/template text, and ordinary text resources.",
+    "qualification": ""
+  },
+  {
+    "id": "F24",
+    "title": "Conflicting HTTP and meta charsets repeatedly refetch raw pages",
+    "category": "Fetch and lifecycle",
+    "severity": "High",
+    "evidence": "deep-results.json: raw_charset",
+    "locations": [
+      "single-file-core/core/index.js:461-496",
+      "single-file-core/core/util.js:294-311"
+    ],
+    "trigger": "saveRawPage=true and the HTTP charset disagrees with the HTML meta charset.",
+    "observation": "A fixture with HTTP UTF-8 and meta windows-1252 refetches repeatedly. The test deliberately returns a failure on request six to terminate the loop; the resulting saved document is empty. Without that guard, the same mismatch triggers another fetch.",
+    "cause": "loadPage recursively retries with the meta charset, but saveRawPage forces a new fetch and getContent again prioritizes the response header charset. The state causing the retry never changes.",
+    "recommendation": "Decide charset precedence once, normalize aliases, and re-decode already captured bytes if appropriate. Bound retries and never refetch identical bytes merely to change a decoder.",
+    "regression": "Header/meta conflicts, alias-equivalent labels, missing/invalid encodings, redirect responses, and request-count assertions.",
+    "qualification": "The probe imposes a sixth-response failure rather than allowing an unbounded test. The unbounded recurrence follows directly from the unchanged source state."
+  },
+  {
+    "id": "F25",
+    "title": "Network timeout does not cover reading the response body",
+    "category": "Fetch and lifecycle",
+    "severity": "High",
+    "evidence": "serialization-results.json: body_timeout",
+    "locations": [
+      "single-file-core/core/util.js:246-288"
+    ],
+    "trigger": "networkTimeout is set to a nonzero value; the uploaded default is zero.",
+    "observation": "A response whose headers arrive immediately but whose arrayBuffer never settles remains pending after 100 ms with networkTimeout=10 ms.",
+    "cause": "The timeout race ends when fetch resolves to the Response, and the timer is cleared before awaiting the body. The underlying request is not aborted by the timeout mechanism either.",
+    "recommendation": "Apply one deadline to request and body consumption, with cancellation propagated through native, frame, and background transports. Settle the save even when the underlying transport cannot honor abort.",
+    "regression": "Delayed headers, stalled/slow bodies, timeout during a chunk, cancellation, and fallback transports.",
+    "qualification": "This is a component probe with a deliberately unresolved body promise, not a real remote server. It demonstrates the uncovered await boundary directly."
+  },
+  {
+    "id": "F26",
+    "title": "Resource size limits and batch scheduling do not bound peak work",
+    "category": "Resource budgets",
+    "severity": "Medium / source-backed risk",
+    "evidence": "Source inspection; no large multi-resource heap benchmark",
+    "locations": [
+      "single-file-core/core/util.js:288-339",
+      "single-file-core/core/index.js:364-403"
+    ],
+    "trigger": "A large resource or many distinct resources are discovered at once.",
+    "observation": "The whole response body is allocated before maxResourceSize rejection. BatchRequest schedules all distinct keys with Promise.all rather than a bounded queue. These two behaviors permit a large aggregate allocation even when individual resources are later rejected.",
+    "cause": "The existing limit is an acceptance limit on a completed resource, not a streaming byte budget. There is no corresponding global in-flight budget in this batch layer.",
+    "recommendation": "Add concurrency control, a total byte budget, streaming per-resource enforcement, early status/length checks where reliable, and cancellation that actually stops transport work. Keep correctness for missing or misleading Content-Length.",
+    "regression": "Many distinct large resources, oversized streamed bodies, deceptive/missing length headers, cancellation, and observable limits on concurrent reads.",
+    "qualification": "This is the one finding classified solely as a source-backed performance risk. No measured peak heap or browser-crash claim is made, and the report does not assume maxResourceSize was documented as a memory guarantee."
+  },
+  {
+    "id": "F27",
+    "title": "Capture failures leave temporary mutations in the live page",
+    "category": "Fetch and lifecycle",
+    "severity": "High",
+    "evidence": "css-state-results.json: failed_cleanup, live_after_failure",
+    "locations": [
+      "single-file-core/core/helper.js:227-241",
+      "single-file-core/core/index.js:191-210",
+      "single-file-core/core/index.js:214-226"
+    ],
+    "trigger": "An exception occurs after preprocessing but before the normal postprocessing point.",
+    "observation": "An injected PAGE_LOADING progress error leaves a live meta refresh renamed to disabled-http-equiv, a noscript element emptied with its fallback stored in a data attribute, and an input capture marker attached.",
+    "cause": "Preprocessing mutates the original document during construction. The rollback call is placed on the successful initialization path, not in a guaranteed cleanup transaction.",
+    "recommendation": "Wrap the entire mutation lifetime, including construction/setup and progress callbacks, in guaranteed rollback. Record previous values rather than assuming cleanup can simply remove every temporary-looking attribute.",
+    "regression": "Exceptions at every lifecycle event and async stage, cancellation, partial preprocessing, nested frames/shadow roots, and exact comparison of the live page before and after a failed save.",
+    "qualification": ""
+  },
+  {
+    "id": "F28",
+    "title": "A failing progress callback can leave resource promises unsettled",
+    "category": "Fetch and lifecycle",
+    "severity": "High",
+    "evidence": "deep-results.json: callback_failure",
+    "locations": [
+      "single-file-core/core/index.js:387-401"
+    ],
+    "trigger": "The per-resource onload/progress callback throws.",
+    "observation": "The callback is invoked twice, the resource promise remains unsettled, and the request key remains queued.",
+    "cause": "The success path awaits the callback inside the fetch try block. Its failure enters catch, which awaits the same callback again before rejecting consumers or deleting the key. A second failure bypasses both.",
+    "recommendation": "Separate reporting errors from resource-result settlement. Define a callback-error policy, settle every consumer exactly once, and release request bookkeeping in finally.",
+    "regression": "Throwing and rejecting callbacks on successful and failed downloads, multiple duplicate consumers, cancellation, and request-map emptiness.",
+    "qualification": ""
+  },
+  {
+    "id": "F29",
+    "title": "Negated task options read the literal exclamation-prefixed key",
+    "category": "Option wiring",
+    "severity": "Low",
+    "evidence": "deep-results.json: negated_option_calls",
+    "locations": [
+      "single-file-core/core/index.js:323-327"
+    ],
+    "trigger": "A pipeline task uses a guard such as !removeFrames.",
+    "observation": "A task guarded by !removeFrames executes once even when removeFrames=true.",
+    "cause": "The branch checks !options[task.option], where task.option still includes the leading !. The absent literal key makes the negated branch true.",
+    "recommendation": "Parse the negation marker and read the underlying option name. Test both truth values and absent values explicitly.",
+    "regression": "A table-driven test for every positive/negative stage guard and a frame-removal integration fixture.",
+    "qualification": "Earlier frame removal often masks the visible impact. This is a proven option-logic defect, not a claim that the fixture visibly preserves forbidden frames."
+  },
+  {
+    "id": "F30",
+    "title": "Recursive HTML serialization overflows on deeply nested DOMs",
+    "category": "Performance and robustness",
+    "severity": "Medium",
+    "evidence": "serialization-results.json: serializer_depth_*",
+    "locations": [
+      "single-file-core/modules/html-serializer.js:80-127"
+    ],
+    "trigger": "A page programmatically constructs a sufficiently deep DOM.",
+    "observation": "Depths 500, 1000, 2000, and 4000 serialize in the test environment; depth 8000 throws RangeError: Maximum call stack size exceeded.",
+    "cause": "The serializer uses the JavaScript call stack as the DOM traversal stack. Other recursive capture/repair walks are additional depth-sensitive paths.",
+    "recommendation": "Use an explicit traversal stack and bounded per-node state. Changing only string concatenation to a chunk array does not solve call-stack exhaustion.",
+    "regression": "Deep valid DOMs built through DOM APIs, mixed namespaces, template/shadow content, and iterative traversal ordering.",
+    "qualification": "The failure threshold is engine/environment dependent; 8000 is the observed Chromium fixture, not a portable maximum depth."
+  },
+  {
+    "id": "F31",
+    "title": "Nesting-repair tracking writes quadratic-length ancestry IDs",
+    "category": "Performance and robustness",
+    "severity": "Medium",
+    "evidence": "deep-results.json: nesting_tracking",
+    "locations": [
+      "single-file-core/core/helper.js:295-350"
+    ],
+    "trigger": "fixInvalidNesting runs on a deep document, including a document that ultimately needs no repair.",
+    "observation": "Instrumented tracking-attribute text totals are 63,001 characters at depth 250; 251,001 at 500; 1,002,001 at 1000; and 4,004,001 at 2000. For this chain fixture the total is exactly (depth+1)^2.",
+    "cause": "Each node ID includes its full ancestral path. Materializing that path on every node necessarily creates quadratic text across a chain, before the additional serialize/parse/map work.",
+    "recommendation": "Use compact node IDs and a separate parent/order table. Reuse an existing verification parse where possible and keep repair metadata proportional to the number of nodes.",
+    "regression": "Linear metadata-size assertions, deep and wide trees, invalid-nesting repair behavior, and identical preserved content before/after optimization.",
+    "qualification": "Counts are instrumented generated characters, not peak heap. Recorded single-run wall times are diagnostic only, not a controlled benchmark. Related ancestry optimizations already appear in the uploaded prior patch set."
+  },
+  {
+    "id": "F32",
+    "title": "Duplicate-resource resolution performs quadratic membership scans",
+    "category": "Performance and robustness",
+    "severity": "Medium",
+    "evidence": "deep-results.json: duplicate_batch",
+    "locations": [
+      "single-file-core/core/index.js:339-355",
+      "single-file-core/core/index.js:390-394"
+    ],
+    "trigger": "Many consumers share one resource and participate in duplicate grouping; groupDuplicateImages is enabled by default.",
+    "observation": "The membership checks require 2,001,000 comparisons for 2000 consumers; 8,002,000 for 4000; 32,004,000 for 8000; and 128,008,000 for 16000.",
+    "cause": "For every callback, resolution scans the duplicate callback array with includes. With all consumers grouped, the total is n(n+1)/2. The duplicates map also retains the callback arrays after resolution.",
+    "recommendation": "Store membership directly on the callback or use a Set; release duplicate bookkeeping when the batch is finished or canceled.",
+    "regression": "Grouped/ungrouped mixed consumers, exact duplicate flags, a large repeated-resource fixture, and linear membership-operation counts.",
+    "qualification": "The test instruments includes to count indexOf-equivalent comparisons. This proves the operation count, not an exact native-engine wall-time cost. Network deduplication itself works."
+  },
+  {
+    "id": "F33",
+    "title": "Yabson has quadratic byte copying in encoding, collection, and decoding",
+    "category": "Transport performance",
+    "severity": "High for large payloads",
+    "evidence": "transport-results.json: copies",
+    "locations": [
+      "SingleFile/src/lib/yabson/yabson.js:172-181",
+      "SingleFile/src/lib/yabson/yabson.js:210-233",
+      "SingleFile/src/lib/yabson/yabson.js:496-517",
+      "SingleFile/src/core/common/download.js:140-155"
+    ],
+    "trigger": "Large page data or binary fields cross the yabson transport with the default 8 MiB chunks.",
+    "observation": "For a 32 MiB Uint8Array payload, counted constructor/set copies total approximately 200 MiB for streamed encoding, 312 MiB for collected encoding, and 192 MiB for streamed decoding. Decoder slice copies are not included, so its count is a lower bound for the observed operations.",
+    "cause": "WriteStream copies the remaining input before slicing it for a chunk. The collector repeatedly copies the accumulated result. ReadStream repeatedly copies and concatenates pending prefixes while waiting for a large value.",
+    "recommendation": "Use bounded subarray views for writes with explicit ownership, allocate collected output once, and decode using a queue of chunks with a single destination allocation when necessary. Fix the reader as well as the writer.",
+    "regression": "8/16/32 MiB and larger fields, small adjacent fields, chunk boundaries, aliasing/lifetime checks, and byte-copy instrumentation in both directions.",
+    "qualification": "These are byte-copy counts, not peak-memory multipliers or claimed speedups. The uploaded prior 0005 patch addresses writer/collector behavior, but not the ReadStream accumulation path."
+  },
+  {
+    "id": "F34",
+    "title": "Yabson swallows producer errors and leaves consumers waiting",
+    "category": "Transport correctness",
+    "severity": "High",
+    "evidence": "transport-results.json: throwing_getter",
+    "locations": [
+      "SingleFile/src/lib/yabson/yabson.js:246-263",
+      "SingleFile/src/lib/yabson/yabson.js:522-537"
+    ],
+    "trigger": "A serialized object raises an error while its properties are read.",
+    "observation": "A throwing content getter does not reject the serialize promise; it remains unsettled after the 150 ms observation window.",
+    "cause": "Initialization is launched with a catch that ignores errors, without a corresponding rejection path for the consumer waiting for the next result. The parser has a similar ignored initialization catch.",
+    "recommendation": "Propagate producer/parser failure to every outstanding next/value promise, clean up state, and distinguish EOF, cancellation, and failure explicitly.",
+    "regression": "Throwing getters, unsupported values, malformed input, premature EOF, cancellation, and no permanently pending next() calls.",
+    "qualification": "The executed reproduction is the throwing serialization getter. Parser truncation/error variants are source-motivated regression targets, not additional executed cases."
+  },
+  {
+    "id": "F35",
+    "title": "Yabson ignores byteOffset and byteLength for non-Uint8 typed-array views",
+    "category": "Transport correctness",
+    "severity": "Medium",
+    "evidence": "transport-results.json: typed_view",
+    "locations": [
+      "SingleFile/src/lib/yabson/yabson.js:354-357"
+    ],
+    "trigger": "A serialized non-Uint8 typed array is a view into a larger backing buffer.",
+    "observation": "Cloning new Uint16Array([11,22,33,44]).subarray(1,3), which should yield [22,33], does not settle within the 150 ms observation window.",
+    "cause": "The encoder converts the whole array.buffer to Uint8Array, ignoring the view offset and byte length. The emitted bytes no longer match the declared view payload/framing.",
+    "recommendation": "Construct the byte view using buffer, byteOffset, and byteLength. Preserve the original element type and declared length consistently.",
+    "regression": "Every supported typed-array width/sign, nonzero offsets, short views, adjacent serialized fields, and values sharing a backing buffer.",
+    "qualification": "This is a narrow transport API bug; typical full Uint8Array page payloads do not exercise this branch."
+  },
+  {
+    "id": "F36",
+    "title": "Exact-multiple fallback HTML downloads never send a final chunk",
+    "category": "Extension download transport",
+    "severity": "High",
+    "evidence": "transport-results.json: download_boundaries",
+    "locations": [
+      "SingleFile/src/core/common/download.js:185-197",
+      "SingleFile/src/core/bg/downloads.js:166-180"
+    ],
+    "trigger": "The blob-URL download path fails and falls back to sending a large HTML string in chunks.",
+    "observation": "A 32×1024²-character ASCII string sends two 16×1024²-character chunks, both finished=false, and then downloads.end. The receiver starts downloadContent only when a truncated message has finished=true. The 16 MiB single-chunk and 32 MiB+1-character controls complete their framing correctly.",
+    "cause": "The loop continues while start < content.length, but finished is computed with end > content.length rather than >=. Exact multiples never satisfy the final-message condition.",
+    "recommendation": "Use an inclusive final-boundary test or an explicit terminal message and ensure cleanup of partially accumulated content on error/cancel.",
+    "regression": "Below/at/above every chunk boundary, exact multiples, forced blob fallback, multibyte text, and receiver buffer cleanup.",
+    "qualification": "The target download function is executed with mocked extension messaging and only UI/module plumbing removed. This is not an end-to-end installed-extension download. Boundaries are JavaScript string code units; 32 MiB describes the ASCII fixture, not arbitrary UTF-8 file size."
+  },
+  {
+    "id": "F37",
+    "title": "Fallback fetch responses drop the final redirected URL",
+    "category": "Extension fetch transport",
+    "severity": "High",
+    "evidence": "font-fetch-results.json: redirect",
+    "locations": [
+      "SingleFile/src/lib/single-file/fetch/content/content-fetch.js:46-56",
+      "SingleFile/src/lib/single-file/fetch/content/content-fetch.js:61-123",
+      "SingleFile/src/lib/single-file/fetch/content/content-fetch.js:171-177",
+      "single-file-core/core/util.js:293"
+    ],
+    "trigger": "A stylesheet or other base-sensitive resource redirects and is fetched through an extension fallback wrapper.",
+    "observation": "The supplied old/style.css response reports a final URL of new/main.css and contains url(\"sprite.svg\"). The actual content-fetch wrapper plus core requests old/sprite.svg instead of new/sprite.svg.",
+    "cause": "The response-like wrapper exposes status, headers, and bytes but loses the final response URL used by core to establish the resource base.",
+    "recommendation": "Carry final response URLs through every background/frame/XHR response message and wrapper. Use XHR.responseURL where that transport applies; preserve the existing native fetch behavior.",
+    "regression": "Redirected CSS with relative imports/images/fonts, multi-hop redirects, native versus fallback equivalence, and frame fetches.",
+    "qualification": "The native Response path can retain its URL; this finding concerns fallback wrappers. The probe executes the real wrapper with a mocked browser.runtime response, not a real cross-origin request."
+  },
+  {
+    "id": "F38",
+    "title": "Archive resource substitution changes literal page text",
+    "category": "Archive extraction",
+    "severity": "High",
+    "evidence": "archive-results.json: archive_substitution",
+    "locations": [
+      "single-file-core/processors/compression/compression-extract.js:187-239"
+    ],
+    "trigger": "A literal text string in a compressed page happens to equal an archive resource path.",
+    "observation": "Through actual compressed core output, actual ZIP creation, and actual extraction, `<p>The file is images/0.svg</p>` becomes a paragraph containing the image data URI. The legitimate img src is replaced too.",
+    "cause": "The extractor performs global substring replacement over full text resources rather than relocating only resource references. Literal page text is indistinguishable from a URL occurrence to this code.",
+    "recommendation": "Use structured HTML attribute and CSS resource-node relocation, with an explicit manifest/context. Do not search-and-replace resource names across arbitrary page text.",
+    "regression": "Literal filenames in prose, attributes that are not URLs, inline script/JSON strings where retained, overlapping resource names, escaping, and actual archive reopen.",
+    "qualification": "The executed proof is paragraph-text corruption with noBlobURL=true; default blob substitution has the same unstructured replacement mechanism. Standalone script resources are skipped by this loop, so this is not a claim that every script file is rewritten."
+  },
+  {
+    "id": "F39",
+    "title": "In-place archive navigation leaves declarative shadow roots inert",
+    "category": "Archive display",
+    "severity": "High",
+    "evidence": "archive-results.json: inplace_shadow",
+    "locations": [
+      "single-file-core/processors/compression/compression-display.js:53-78",
+      "single-file-core/processors/compression/compression-router.js:182"
+    ],
+    "trigger": "Archive display uses its inPlace branch, including the routing path that selects it for suitable pages.",
+    "observation": "After display, the shadow host has no shadowRoot and still contains an inert template with shadowrootmode.",
+    "cause": "The DOMParser/adoptNode/replaceChildren path does not instantiate these declarative shadow roots. Moving the template nodes into the live document does not reproduce a normal document parsing path.",
+    "recommendation": "Use a declarative-shadow-aware parsing/hydration strategy, including nested and closed roots, or fall back to the document-writing path where appropriate.",
+    "regression": "Initial display versus in-place navigation, open/closed/nested roots, root flags, adopted CSS, and back/forward navigation.",
+    "qualification": "This is a component display test. The normal non-inPlace document.write path is different and is not claimed to have this failure."
+  },
+  {
+    "id": "F40",
+    "title": "Archive noscript preprocessing rewrites CSS and JavaScript literals",
+    "category": "Archive display",
+    "severity": "Medium",
+    "evidence": "archive-results.json: display_noscript_string",
+    "locations": [
+      "single-file-core/processors/compression/compression-display.js:51-52"
+    ],
+    "trigger": "The HTML string contains the characters <noscript> inside literal raw-text content.",
+    "observation": "A style rule `p::before{content:\"<noscript>\"}` becomes content:\"<template disabled-noscript>\". Computed generated content confirms the visible string has changed.",
+    "cause": "A whole-HTML regular expression substitutes noscript opening/closing tags without respecting raw-text contexts or distinguishing markup tokens from literal strings.",
+    "recommendation": "Transform actual noscript nodes or use an HTML tokenization step that respects raw-text states. Preserve literal strings in CSS, scripts, and other text contexts.",
+    "regression": "Real noscript elements, noscript-like literal strings, comments, tag-name prefixes, case variations, and script/style raw-text contexts.",
+    "qualification": ""
+  }
+]

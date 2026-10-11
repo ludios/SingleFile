@@ -1,0 +1,6 @@
+[plain-array] 64KB orig: Array content -> 179 ms, 131096 bytes out (2.00x); Uint8Array content -> 4 ms, 65560 bytes out
+[plain-array] 64KB patched: Array content -> 181 ms, 131096 bytes out (2.00x); Uint8Array content -> 8 ms, 65560 bytes out
+[plain-array] 256KB orig: Array content -> 659 ms, 524312 bytes out (2.00x); Uint8Array content -> 4 ms, 262168 bytes out
+[plain-array] 256KB patched: Array content -> 679 ms, 524312 bytes out (2.00x); Uint8Array content -> 4 ms, 262168 bytes out
+[plain-array] 1024KB orig: Array content -> 2602 ms, 2097176 bytes out (2.00x); Uint8Array content -> 5 ms, 1048600 bytes out
+[plain-array] 1024KB patched: Array content -> 2638 ms, 2097176 bytes out (2.00x); Uint8Array content -> 4 ms, 1048600 bytes out

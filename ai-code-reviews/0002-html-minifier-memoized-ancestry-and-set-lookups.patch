@@ -1,0 +1,281 @@
+Subject: html-minifier: memoized whitespace ancestry, Set lookups, no per-node closures
+
+Target: single-file-core v1.5.84 (modules/html-minifier.js).
+
+Changes
+- collapseWhitespace's per-text-node ancestor walk (O(nodes x depth)) is
+  memoized per ancestor element in a Map, so each element's
+  whitespace-preservation status is computed once.
+- booleanAttributes / safeToRemoveAttrs / noWhitespaceCollapseElements become
+  Sets (previously linear includes() over up to 40 entries per attribute).
+- process() dispatches on nodeType directly instead of modules.find() with a
+  fresh closure per node; element tagName computed once and passed down.
+- Attribute removal loops iterate the live NamedNodeMap backwards instead of
+  Array.from() snapshots.
+
+Verification (jsdom, 75k-element deep whitespace-heavy page)
+- Serialized output after minification byte-identical to upstream.
+- 2875 ms -> 2169 ms median across isolated processes (1.33x).
+
+--- a/modules/html-minifier.js
++++ b/modules/html-minifier.js
+@@ -24,7 +24,7 @@
+ // Derived from the work of Kirill Maltsev - https://github.com/posthtml/htmlnano
+ 
+ // Source: https://github.com/kangax/html-minifier/issues/63
+-const booleanAttributes = [
++const booleanAttributes = new Set([
+ 	"allowfullscreen",
+ 	"async",
+ 	"autofocus",
+@@ -66,12 +66,12 @@
+ 	"truespeed",
+ 	"typemustmatch",
+ 	"visible"
+-];
++]);
+ 
+-const noWhitespaceCollapseElements = ["SCRIPT", "STYLE", "PRE", "TEXTAREA"];
++const noWhitespaceCollapseElements = new Set(["SCRIPT", "STYLE", "PRE", "TEXTAREA"]);
+ 
+ // Source: https://www.w3.org/TR/html4/sgml/dtd.html#events (Generic Attributes)
+-const safeToRemoveAttrs = [
++const safeToRemoveAttrs = new Set([
+ 	"id",
+ 	"class",
+ 	"style",
+@@ -87,7 +87,7 @@
+ 	"onkeypress",
+ 	"onkeydown",
+ 	"onkeyup"
+-];
++]);
+ 
+ const redundantAttributes = {
+ 	"FORM": {
+@@ -121,16 +121,6 @@
+ const Node_TEXT_NODE = 3;
+ const Node_COMMENT_NODE = 8;
+ 
+-const modules = [
+-	collapseBooleanAttributes,
+-	mergeTextNodes,
+-	collapseWhitespace,
+-	removeComments,
+-	removeEmptyAttributes,
+-	removeRedundantAttributes,
+-	compressJSONLD
+-];
+-
+ export {
+ 	process
+ };
+@@ -138,9 +128,26 @@
+ function process(doc, options) {
+ 	removeEmptyInlineElements(doc);
+ 	const nodesWalker = doc.createTreeWalker(doc.documentElement, NodeFilter_SHOW_ALL, null, false);
++	// Memoizes, per element, whether whitespace must be preserved because the
++	// element or one of its ancestors is SCRIPT/STYLE/PRE/TEXTAREA; without it
++	// every text node walks all its ancestors (O(nodes × depth) overall).
++	const preservedAncestries = new Map();
+ 	let node = nodesWalker.nextNode();
+ 	while (node) {
+-		const deletedNode = modules.find(module => module(node, options));
++		let deletedNode;
++		const nodeType = node.nodeType;
++		if (nodeType == Node_ELEMENT_NODE) {
++			const tagName = getTagName(node);
++			collapseBooleanAttributes(node);
++			removeEmptyAttributes(node);
++			removeRedundantAttributes(node, tagName);
++			compressJSONLD(node, tagName);
++		} else if (nodeType == Node_TEXT_NODE) {
++			mergeTextNodes(node);
++			collapseWhitespace(node, options, preservedAncestries);
++		} else if (nodeType == Node_COMMENT_NODE) {
++			deletedNode = removeComments(node);
++		}
+ 		const previousNode = node;
+ 		node = nodesWalker.nextNode();
+ 		if (deletedNode) {
+@@ -150,95 +157,114 @@
+ }
+ 
+ function collapseBooleanAttributes(node) {
+-	if (node.nodeType == Node_ELEMENT_NODE) {
+-		Array.from(node.attributes).forEach(attribute => {
+-			if (booleanAttributes.includes(attribute.name)) {
+-				node.setAttribute(attribute.name, "");
+-			}
+-		});
++	const attributes = node.attributes;
++	// Setting the value of an existing attribute does not change the length
++	// or order of the (live) NamedNodeMap, so indexed iteration is safe.
++	for (let indexAttribute = 0; indexAttribute < attributes.length; indexAttribute++) {
++		const attribute = attributes[indexAttribute];
++		if (booleanAttributes.has(attribute.name)) {
++			node.setAttribute(attribute.name, "");
++		}
+ 	}
+ }
+ 
+ function mergeTextNodes(node) {
+-	if (node.nodeType == Node_TEXT_NODE) {
+-		if (node.previousSibling && node.previousSibling.nodeType == Node_TEXT_NODE) {
+-			node.textContent = node.previousSibling.textContent + node.textContent;
+-			node.previousSibling.remove();
+-		}
++	if (node.previousSibling && node.previousSibling.nodeType == Node_TEXT_NODE) {
++		node.textContent = node.previousSibling.textContent + node.textContent;
++		node.previousSibling.remove();
+ 	}
+ }
+ 
+-function collapseWhitespace(node, options) {
+-	if (node.nodeType == Node_TEXT_NODE) {
+-		let element = node.parentElement;
+-		const spacePreserved = element.getAttribute(options.PRESERVED_SPACE_ELEMENT_ATTRIBUTE_NAME) == "";
+-		if (!spacePreserved) {
+-			const textContent = node.textContent;
+-			let noWhitespace = noWhitespaceCollapse(element);
+-			while (noWhitespace) {
+-				element = element.parentElement;
+-				noWhitespace = element && noWhitespaceCollapse(element);
++function collapseWhitespace(node, options, preservedAncestries) {
++	const element = node.parentElement;
++	const spacePreserved = element.getAttribute(options.PRESERVED_SPACE_ELEMENT_ATTRIBUTE_NAME) == "";
++	if (!spacePreserved) {
++		const textContent = node.textContent;
++		if (!whitespacePreservedByAncestry(element, preservedAncestries) && textContent.length > 1) {
++			const whitespace = getWhiteSpace(node);
++			let newTextContent;
++			if (whitespace == " ") {
++				newTextContent = textContent.replace(REGEXP_WHITESPACE_COLLAPSE, " ");
++			} else {
++				newTextContent = textContent.replace(REGEXP_WHITESPACE, whitespace);
+ 			}
+-			if ((!element || noWhitespace) && textContent.length > 1) {
+-				const whitespace = getWhiteSpace(node);
+-				let newTextContent;
+-				if (whitespace == " ") {
+-					newTextContent = textContent.replace(REGEXP_WHITESPACE_COLLAPSE, " ");
+-				} else {
+-					newTextContent = textContent.replace(REGEXP_WHITESPACE, whitespace);
+-				}
+-				newTextContent = newTextContent.replace(REGEXP_NEWLINE, "\n");
+-				if (newTextContent != textContent) {
+-					node.textContent = newTextContent;
+-				}
++			newTextContent = newTextContent.replace(REGEXP_NEWLINE, "\n");
++			if (newTextContent != textContent) {
++				node.textContent = newTextContent;
+ 			}
+ 		}
+ 	}
+ }
+ 
+-function getWhiteSpace(node) {
+-	return node.parentElement && getTagName(node.parentElement) == "HEAD" ? "\n" : " ";
++// Returns whether element or any of its ancestors is one of the
++// noWhitespaceCollapseElements; results are memoized in preservedAncestries
++// (a Map keyed by element) so the amortized cost per query is O(1).
++function whitespacePreservedByAncestry(element, preservedAncestries) {
++	let currentElement = element;
++	let preserved;
++	const unresolvedElements = [];
++	while (currentElement) {
++		preserved = preservedAncestries.get(currentElement);
++		if (preserved !== undefined) {
++			break;
++		}
++		if (noWhitespaceCollapseElements.has(getTagName(currentElement))) {
++			preserved = true;
++			preservedAncestries.set(currentElement, true);
++			break;
++		}
++		unresolvedElements.push(currentElement);
++		currentElement = currentElement.parentElement;
++		preserved = undefined;
++	}
++	if (preserved === undefined) {
++		preserved = false;
++	}
++	for (let indexElement = 0; indexElement < unresolvedElements.length; indexElement++) {
++		preservedAncestries.set(unresolvedElements[indexElement], preserved);
++	}
++	return preserved;
+ }
+ 
+-function noWhitespaceCollapse(element) {
+-	return element && !noWhitespaceCollapseElements.includes(getTagName(element));
++function getWhiteSpace(node) {
++	return node.parentElement && getTagName(node.parentElement) == "HEAD" ? "\n" : " ";
+ }
+ 
+ function removeComments(node) {
+-	if (node.nodeType == Node_COMMENT_NODE && getTagName(node.parentElement) != "HTML") {
++	if (getTagName(node.parentElement) != "HTML") {
+ 		return !node.textContent.toLowerCase().trim().startsWith("[if");
+ 	}
+ }
+ 
+ function removeEmptyAttributes(node) {
+-	if (node.nodeType == Node_ELEMENT_NODE) {
+-		Array.from(node.attributes).forEach(attribute => {
+-			if (safeToRemoveAttrs.includes(attribute.name.toLowerCase())) {
+-				const attributeValue = node.getAttribute(attribute.name);
+-				if (attributeValue == "" || (attributeValue || "").match(REGEXP_ENDS_WHITESPACE)) {
+-					node.removeAttribute(attribute.name);
+-				}
++	const attributes = node.attributes;
++	// Iterated backwards because attributes are removed from the live
++	// NamedNodeMap while iterating.
++	for (let indexAttribute = attributes.length - 1; indexAttribute >= 0; indexAttribute--) {
++		const attribute = attributes[indexAttribute];
++		if (safeToRemoveAttrs.has(attribute.name.toLowerCase())) {
++			const attributeValue = node.getAttribute(attribute.name);
++			if (attributeValue == "" || (attributeValue || "").match(REGEXP_ENDS_WHITESPACE)) {
++				node.removeAttribute(attribute.name);
+ 			}
+-		});
++		}
+ 	}
+ }
+ 
+-function removeRedundantAttributes(node) {
+-	if (node.nodeType == Node_ELEMENT_NODE) {
+-		const tagRedundantAttributes = redundantAttributes[getTagName(node)];
+-		if (tagRedundantAttributes) {
+-			Object.keys(tagRedundantAttributes).forEach(redundantAttributeName => {
+-				const tagRedundantAttributeValue = tagRedundantAttributes[redundantAttributeName];
+-				if (typeof tagRedundantAttributeValue == "function" ? tagRedundantAttributeValue(node) : node.getAttribute(redundantAttributeName) == tagRedundantAttributeValue) {
+-					node.removeAttribute(redundantAttributeName);
+-				}
+-			});
+-		}
++function removeRedundantAttributes(node, tagName) {
++	const tagRedundantAttributes = redundantAttributes[tagName];
++	if (tagRedundantAttributes) {
++		Object.keys(tagRedundantAttributes).forEach(redundantAttributeName => {
++			const tagRedundantAttributeValue = tagRedundantAttributes[redundantAttributeName];
++			if (typeof tagRedundantAttributeValue == "function" ? tagRedundantAttributeValue(node) : node.getAttribute(redundantAttributeName) == tagRedundantAttributeValue) {
++				node.removeAttribute(redundantAttributeName);
++			}
++		});
+ 	}
+ }
+ 
+-function compressJSONLD(node) {
+-	if (node.nodeType == Node_ELEMENT_NODE && getTagName(node) == "SCRIPT" && node.type == "application/ld+json" && node.textContent.trim()) {
++function compressJSONLD(node, tagName) {
++	if (tagName == "SCRIPT" && node.type == "application/ld+json" && node.textContent.trim()) {
+ 		try {
+ 			node.textContent = JSON.stringify(JSON.parse(node.textContent));
+ 			// eslint-disable-next-line no-unused-vars
+@@ -258,4 +284,4 @@
+ 
+ function getTagName(element) {
+ 	return element.tagName && element.tagName.toUpperCase();
+-}
+\ No newline at end of file
++}

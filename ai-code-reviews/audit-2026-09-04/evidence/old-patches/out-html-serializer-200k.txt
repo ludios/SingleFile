@@ -1,0 +1,9 @@
+[page] seed=42 approxNodes=220032 actualNodes=195929 htmlBytes=4662814 maxDepth=36 jsdomParseMs=12611
+[identity] html-serializer compressHTML=false: IDENTICAL (4625925 chars)
+[reparse] compressHTML=false: elements orig=80145 patched=80145
+[identity] html-serializer compressHTML=true: IDENTICAL (4376398 chars)
+[reparse] compressHTML=true: elements orig=80145 patched=80145
+[time] html-serializer orig compressHTML=false: median 722 ms (runs: 730,707,722)
+[time] html-serializer patched compressHTML=false: median 394 ms (runs: 393,394,399)
+[time] html-serializer orig compressHTML=true: median 793 ms (runs: 797,790,793)
+[time] html-serializer patched compressHTML=true: median 495 ms (runs: 496,485,495)

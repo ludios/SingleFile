@@ -1,0 +1,17 @@
+[serialize] 16MB string: orig 100/86 ms, patched 69/66 ms, outBytes=17800365, identical=YES, patched-deterministic=true
+[roundtrip] 16MB string: content equal=true title=true resources=200/200 img0=true
+[parse] 16MB string: one-shot 48 ms, 8MB-chunked feed 47 ms
+[serialize] 64MB string: orig 477/504 ms, patched 213/169 ms, outBytes=71092698, identical=YES, patched-deterministic=true
+[roundtrip] 64MB string: content equal=true title=true resources=200/200 img0=true
+[parse] 64MB string: one-shot 190 ms, 8MB-chunked feed 379 ms
+[serialize] 16MB bytes: orig 91/41 ms, patched 22/23 ms, outBytes=16813474, identical=YES, patched-deterministic=true
+[roundtrip] 16MB bytes: content equal=true title=true resources=200/200 img0=true
+[parse] 16MB bytes: one-shot 20 ms, 8MB-chunked feed 32 ms
+[serialize] 64MB bytes: orig 377/245 ms, patched 71/71 ms, outBytes=67145122, identical=YES, patched-deterministic=true
+[roundtrip] 64MB bytes: content equal=true title=true resources=200/200 img0=true
+[parse] 64MB bytes: one-shot 19 ms, 8MB-chunked feed 196 ms
+[0m[1m[31merror[0m: Uncaught (in promise) TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'self' closes the circle
+    at [0m[1m[3mJSON.stringify[0m ([0m[36m<anonymous>[0m)
+    at [0m[2m[38;5;245mfile:///tmp/claude-1000/-home-at-code-chrome-SingleFile/a4d63252-62f1-4956-ab4c-6d8c2ccfef7d/scratchpad/audit/P0/[0m[0m[36mharness-yabson.js[0m:[0m[33m66[0m:[0m[33m13[0m

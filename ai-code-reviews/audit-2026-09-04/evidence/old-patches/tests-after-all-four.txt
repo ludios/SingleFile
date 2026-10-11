@@ -1,0 +1,14 @@
+format-rules                 PASS
+stored-trigger               PASS
+check-determinism            PASS
+option-wiring                PASS
+css-property-filter          PASS
+adopted-stylesheets-hook     PASS
+css-fonts-minifier           PASS
+inlined-functions            PASS
+pages-archive                PASS
+filename-max-length          PASS
+entry-compression            PASS
+filename-characters          PASS
+byte-map                     PASS
+zip64                        PASS
