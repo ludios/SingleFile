@@ -51,9 +51,6 @@
   - User interface elements displayed in the page (progress bar, logs panel)
     won't be displayed unless `dom.webcomponents.enabled` is enabled in
     `about:config`.
-  - When opening pages saved with the option "Images > group duplicate images
-    together" enabled, some duplicate images might not displayed. It is
-    recommended to disable this option.
 
 ## Troubleshooting unknown issues
 
