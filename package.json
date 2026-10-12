@@ -10,16 +10,12 @@
 	},
 	"type": "module",
 	"dependencies": {
-		"single-file-core": "^1.6.5"
+		"single-file-core": "link:../single-file-core"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@rollup/plugin-node-resolve": "16.0.3",
-		"@rollup/plugin-terser": "1.0.0",
 		"eslint": "^10.0.0",
 		"rollup": "^4.57.1"
-	},
-	"overrides": {
-		"terser": "^5.15.0"
 	}
 }

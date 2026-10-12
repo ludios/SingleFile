@@ -5,11 +5,12 @@ if ! command -v zip &> /dev/null; then
     exit 1
 fi
 
-npm ci
+pnpm install --frozen-lockfile
 
 ./build.sh
 
-zip -r singlefile-extension-source.zip README-BUILD.md manifest.json package.json package-lock.json _locales src patches rollup*.js eslint.config.mjs build-extension.sh build.sh
+rm -f singlefile-extension-source.zip
+zip -r singlefile-extension-source.zip README-BUILD.md manifest.json package.json pnpm-lock.yaml _locales src rollup.config.js eslint.config.mjs build-extension.sh build.sh
 
 rm -f singlefile-extension-firefox.zip
 

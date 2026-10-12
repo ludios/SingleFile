@@ -1,12 +1,12 @@
 # Building the extension
 
-Requirements: Node.js 26 (includes npm) and the `zip` command.
+Requirements: Node.js 26, pnpm, the `zip` command, and a checkout of single-file-core (branch `prime`) in `../single-file-core`.
 
 Run:
 
     ./build-extension.sh
 
-The script runs `npm ci`, applies the patches in `patches/single-file-core` to single-file-core, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip`.
+The script runs `pnpm install`, which links `../single-file-core`, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip`. To rebuild only the `lib` folder, run `./build.sh`.
 
 ## Difference with the published package
 
