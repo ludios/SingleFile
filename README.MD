@@ -122,7 +122,7 @@ https://github.com/gildas-lormeau/SingleFile/wiki/How-to-execute-a-user-script-b
 | ---                                	                                          |       :---:        |        :---:        | :---: |         :---:       |    :---:    |
 | Pages are saved as a single file                                              | ✓ 	               | ✓ 	                 | ✓     | ✓                   |             |
 | HTML and styles can be minified                                               | ✓                  | ✓ 	                 |       |    	               |             |
-| Unused HTML and styles are removed from files                                 | ✓                  | ✓ 	                 |       |                     |   	         |
+| Unused HTML and styles can be removed from files                              | ✓                  | ✓ 	                 |       |                     |   	         |
 | Binary resources are not encoded in base 64                                   |                    | ✓ 	                 |       | ✓                   | ✓ 	         |
 | Files are compressed                                                          |                    | ✓ 	                 |       |                     |   	         |
 | Files can be viewed without installing any extension                          | ✓                  | ✓¹                  | ✓²    | ✓³                  | ✓           |
