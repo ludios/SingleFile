@@ -126,7 +126,7 @@ const DEFAULT_CONFIG = {
 	removeAlternativeMedias: true,
 	removeDarkReader: true,
 	removeAlternativeImages: true,
-	groupDuplicateImages: false,
+	groupDuplicateImages: true,
 	maxSizeDuplicateImages: 512 * 1024,
 	saveRawPage: false,
 	saveToClipboard: false,
