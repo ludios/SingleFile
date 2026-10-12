@@ -1,3 +1,4 @@
+// Model-output: Claude Opus 5.5
 /*
  * Copyright 2010-2020 Gildas Lormeau
  * contact : gildas.lormeau <at> gmail.com
@@ -335,7 +336,7 @@ async function processPage(options) {
 				if (!processor.cancelled) {
 					ui.onLoadDeferResources(options);
 				}
-			});
+			}, () => { });
 			if (options.loadDeferredContentBeforeFrames) {
 				await lazyLoadPromise;
 			}
@@ -352,14 +353,14 @@ async function processPage(options) {
 				if (!processor.cancelled) {
 					ui.onLoadFrames(options);
 				}
-			});
+			}, () => { });
 			if (options.loadDeferredContentBeforeFrames) {
-				options.frames = await new Promise(resolve => {
+				options.frames = await new Promise((resolve, reject) => {
 					processor.cancel = function () {
 						cancelProcessor();
 						resolve([]);
 					};
-					frameTreePromise.then(resolve);
+					frameTreePromise.then(resolve, reject);
 				});
 			} else {
 				preInitializationPromises.push(frameTreePromise);
@@ -370,13 +371,13 @@ async function processPage(options) {
 		}
 	}
 	if (!options.loadDeferredContentBeforeFrames && !processor.cancelled) {
-		[options.frames] = await new Promise(resolve => {
+		[options.frames] = await new Promise((resolve, reject) => {
 			const preInitializationAllPromises = Promise.all(preInitializationPromises);
 			processor.cancel = function () {
 				cancelProcessor();
 				resolve([[]]);
 			};
-			preInitializationAllPromises.then(() => resolve(preInitializationAllPromises));
+			preInitializationAllPromises.then(resolve, reject);
 		});
 	}
 	if (options.delayBeforeProcessing) {
