@@ -75,7 +75,7 @@ const DEFAULT_CONFIG = {
 	removeUnusedStyles: true,
 	removeUnusedFonts: true,
 	removeFrames: false,
-	compressHTML: true,
+	compressHTML: false,
 	loadDeferredContent: true,
 	loadDeferredContentMaxIdleTime: 1500,
 	loadDeferredContentBlockCookies: false,
