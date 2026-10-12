@@ -511,6 +511,10 @@
 		"message": "remove stylesheets for alternative devices to screens",
 		"description": "Options page label: 'remove stylesheets for alternative devices to screens'"
 	},
+	"optionRemoveDarkReader": {
+		"message": "remove the Dark Reader theme",
+		"description": "Options page label: 'remove the Dark Reader theme'"
+	},
 	"optionsNetworkSubTitle": {
 		"message": "Network",
 		"description": "Options sub-title: 'Network'"

@@ -49,6 +49,7 @@ const CAPTURE_OPTION_NAMES = [
 	"removeSavedDate",
 	"removeAlternativeFonts",
 	"removeAlternativeMedias",
+	"removeDarkReader",
 	"removeAlternativeImages",
 	"compressHTML",
 	"groupDuplicateImages",

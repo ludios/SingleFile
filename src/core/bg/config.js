@@ -124,6 +124,7 @@ const DEFAULT_CONFIG = {
 	autoSaveRepeatDelay: 10,
 	removeAlternativeFonts: true,
 	removeAlternativeMedias: true,
+	removeDarkReader: true,
 	removeAlternativeImages: true,
 	groupDuplicateImages: true,
 	maxSizeDuplicateImages: 512 * 1024,
