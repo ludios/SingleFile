@@ -121,7 +121,7 @@ https://github.com/gildas-lormeau/SingleFile/wiki/How-to-execute-a-user-script-b
 |   	                                                                          |        HTML        | Self-extracting ZIP | MHTML | Webarchive (Safari) | HTML+folder |
 | ---                                	                                          |       :---:        |        :---:        | :---: |         :---:       |    :---:    |
 | Pages are saved as a single file                                              | ✓ 	               | ✓ 	                 | ✓     | ✓                   |             |
-| HTML and styles are minified                                                  | ✓                  | ✓ 	                 |       |    	               |             |
+| HTML and styles can be minified                                               | ✓                  | ✓ 	                 |       |    	               |             |
 | Unused HTML and styles are removed from files                                 | ✓                  | ✓ 	                 |       |                     |   	         |
 | Binary resources are not encoded in base 64                                   |                    | ✓ 	                 |       | ✓                   | ✓ 	         |
 | Files are compressed                                                          |                    | ✓ 	                 |       |                     |   	         |
