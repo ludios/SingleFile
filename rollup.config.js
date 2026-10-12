@@ -1,180 +1,33 @@
+// Model-output: Claude Opus 5.5
+
 import resolve from "@rollup/plugin-node-resolve";
-import terser from "@rollup/plugin-terser";
 
-const PLUGINS = [resolve({ moduleDirectories: ["node_modules"] })];
-const EXTERNAL = ["single-file-core"];
-const TERSER_HOOKS_OPTIONS = {
-	mangle: {
-		keep_fnames: true
-	}
-};
+// [entry point, bundle in lib/, format, global defined by a umd bundle]
+const BUNDLES = [
+	["single-file-core/single-file.js", "single-file.js", "umd", "singlefile"],
+	["single-file-core/single-file-frames.js", "single-file-frames.js", "umd", "singlefile"],
+	["single-file-core/single-file-bootstrap.js", "single-file-bootstrap.js", "umd", "singlefileBootstrap"],
+	["single-file-core/single-file-hooks-frames.js", "single-file-hooks-frames.js", "iife"],
+	["single-file-core/single-file-infobar.js", "single-file-infobar.js", "iife"],
+	["single-file-core/vendor/zip/z-worker.js", "single-file-z-worker.js", "es"],
+	["single-file-core/vendor/zip/zip.js", "single-file-zip.js", "es"],
+	["single-file-core/vendor/zip/zip.min.js", "single-file-zip.min.js", "es"],
+	["single-file-core/single-file-archive.js", "single-file-archive.js", "es"],
+	["single-file-core/single-file-editor-helper.js", "single-file-extension-editor-helper.js", "umd", "singlefile"],
+	["src/core/content/content-bootstrap.js", "single-file-extension-bootstrap.js", "iife"],
+	["src/core/content/content-frames.js", "single-file-extension-frames.js", "iife"],
+	["src/index.js", "single-file-extension-core.js", "umd", "extension"],
+	["src/core/content/content.js", "single-file-extension.js", "iife"],
+	["src/ui/content/content-ui-editor-web.js", "single-file-extension-editor.js", "iife"],
+	["src/lib/single-file/browser-polyfill/chrome-browser-polyfill.js", "chrome-browser-polyfill.js", "iife"],
+	["src/core/bg/index.js", "single-file-extension-background.js", "iife"],
+	["src/lib/single-file/background.js", "single-file-background.js", "iife"],
+	["src/lib/web-stream/index.js", "web-stream.js", "iife"]
+];
 
-export default [{
-	input: ["single-file-core/single-file.js"],
-	output: [{
-		file: "lib/single-file.js",
-		format: "umd",
-		name: "singlefile",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-frames.js"],
-	output: [{
-		file: "lib/single-file-frames.js",
-		format: "umd",
-		name: "singlefile",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-bootstrap.js"],
-	output: [{
-		file: "lib/single-file-bootstrap.js",
-		format: "umd",
-		name: "singlefileBootstrap",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-hooks-frames.js"],
-	output: [{
-		file: "lib/single-file-hooks-frames.js",
-		format: "iife",
-		plugins: [terser(TERSER_HOOKS_OPTIONS)]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-infobar.js"],
-	output: [{
-		file: "lib/single-file-infobar.js",
-		format: "iife",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/vendor/zip/z-worker.js"],
-	output: [{
-		file: "lib/single-file-z-worker.js",
-		format: "es",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/vendor/zip/zip.js"],
-	output: [{
-		file: "lib/single-file-zip.js",
-		format: "es",
-		plugins: [terser()]
-	}],
+export default BUNDLES.map(([input, file, format, name]) => ({
+	input,
+	output: { file: "lib/" + file, format, name },
 	context: "this",
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/vendor/zip/zip.min.js"],
-	output: [{
-		file: "lib/single-file-zip.min.js",
-		format: "es",
-		// this file is inlined into self-extracting pages, which declare windows-1252, so a
-		// literal non-ASCII character in it is re-decoded there and the CP437 table it belongs
-		// to maps every legacy entry name to garbage. single-file-core escapes them for the
-		// same reason; without this, terser prints the shortest form and undoes that
-		plugins: [terser({ format: { ascii_only: true } })]
-	}],
-	context: "this",
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-archive.js"],
-	output: [{
-		file: "lib/single-file-archive.js",
-		format: "es",
-		plugins: [terser()]
-	}],
-	context: "this",
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["src/core/content/content-bootstrap.js"],
-	output: [{
-		file: "lib/single-file-extension-bootstrap.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/core/content/content-frames.js"],
-	output: [{
-		file: "lib/single-file-extension-frames.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/index.js"],
-	output: [{
-		file: "lib/single-file-extension-core.js",
-		format: "umd",
-		name: "extension",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/core/content/content.js"],
-	output: [{
-		file: "lib/single-file-extension.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/ui/content/content-ui-editor-web.js"],
-	output: [{
-		file: "lib/single-file-extension-editor.js",
-		format: "iife",
-		plugins: []
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["single-file-core/single-file-editor-helper.js"],
-	output: [{
-		file: "lib/single-file-extension-editor-helper.js",
-		format: "umd",
-		name: "singlefile",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS,
-	external: EXTERNAL
-}, {
-	input: ["src/lib/single-file/browser-polyfill/chrome-browser-polyfill.js"],
-	output: [{
-		file: "lib/chrome-browser-polyfill.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/core/bg/index.js"],
-	output: [{
-		file: "lib/single-file-extension-background.js",
-		format: "iife",
-		plugins: [terser()]
-	}],
-	plugins: PLUGINS
-}, {
-	input: ["src/lib/single-file/background.js"],
-	output: [{
-		file: "lib/single-file-background.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}, {
-	input: ["src/lib/web-stream/index.js"],
-	output: [{
-		file: "lib/web-stream.js",
-		format: "iife",
-		plugins: [terser()]
-	}]
-}];
+	plugins: [resolve()]
+}));
