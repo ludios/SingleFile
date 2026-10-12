@@ -9,7 +9,7 @@ checks    = []
 [extra]
 environment = "npm is a stub on this machine; use pnpm, npx, or bun."
 code_conventions = "This repository is a fork of upstream SingleFile, and changes should stay upstreamable: where the rules above differ from the surrounding upstream code (camelCase names, sparse comments, the style in `eslint.config.mjs`), follow the upstream code."
-checks = "The page-capture engine is the separate `single-file-core` package, and the bundles in `lib/` are built from it and from `src/`, and committed. After changing `src/` or `patches/single-file-core/`, rebuild them as described in `patches/single-file-core/README.md` and commit them with the change. Then run:\n\n\tnode --test\n\tpnpm exec eslint src"
+checks = "The page-capture engine is `single-file-core`, linked from `../single-file-core`: change it there, as commits on its `prime` branch, and run its tests there with `deno run --allow-read --allow-run test/run.js` (they pin happy-dom 20.14.5, so install with `pnpm install --config.resolution-mode=lowest-direct --config.lockfile=false`). The bundles in `lib/` are not committed; `./build.sh` rebuilds them from `src/` and single-file-core. Then run:\n\n\tnode --test\n\tpnpm exec eslint src"
 -->
 
 # Environment
