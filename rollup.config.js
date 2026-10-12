@@ -1,19 +1,31 @@
 // Model-output: Claude Opus 5.5
 
+import { stripTypeScriptTypes } from "node:module";
 import resolve from "@rollup/plugin-node-resolve";
+
+// single-file-core is TypeScript limited to erasable syntax, so blanking out its types is enough
+// and leaves every line and column where it was
+const stripTypes = {
+	name: "strip-types",
+	transform(code, id) {
+		if (id.endsWith(".ts")) {
+			return { code: stripTypeScriptTypes(code), map: null };
+		}
+	}
+};
 
 // [entry point, bundle in lib/, format, global defined by a umd bundle]
 const BUNDLES = [
-	["single-file-core/single-file.js", "single-file.js", "umd", "singlefile"],
-	["single-file-core/single-file-frames.js", "single-file-frames.js", "umd", "singlefile"],
-	["single-file-core/single-file-bootstrap.js", "single-file-bootstrap.js", "umd", "singlefileBootstrap"],
-	["single-file-core/single-file-hooks-frames.js", "single-file-hooks-frames.js", "iife"],
-	["single-file-core/single-file-infobar.js", "single-file-infobar.js", "iife"],
+	["single-file-core/single-file.ts", "single-file.js", "umd", "singlefile"],
+	["single-file-core/single-file-frames.ts", "single-file-frames.js", "umd", "singlefile"],
+	["single-file-core/single-file-bootstrap.ts", "single-file-bootstrap.js", "umd", "singlefileBootstrap"],
+	["single-file-core/single-file-hooks-frames.ts", "single-file-hooks-frames.js", "iife"],
+	["single-file-core/single-file-infobar.ts", "single-file-infobar.js", "iife"],
 	["single-file-core/vendor/zip/z-worker.js", "single-file-z-worker.js", "es"],
 	["single-file-core/vendor/zip/zip.js", "single-file-zip.js", "es"],
 	["single-file-core/vendor/zip/zip.min.js", "single-file-zip.min.js", "es"],
-	["single-file-core/single-file-archive.js", "single-file-archive.js", "es"],
-	["single-file-core/single-file-editor-helper.js", "single-file-extension-editor-helper.js", "umd", "singlefile"],
+	["single-file-core/single-file-archive.ts", "single-file-archive.js", "es"],
+	["single-file-core/single-file-editor-helper.ts", "single-file-extension-editor-helper.js", "umd", "singlefile"],
 	["src/core/content/content-bootstrap.js", "single-file-extension-bootstrap.js", "iife"],
 	["src/core/content/content-frames.js", "single-file-extension-frames.js", "iife"],
 	["src/index.js", "single-file-extension-core.js", "umd", "extension"],
@@ -29,5 +41,5 @@ export default BUNDLES.map(([input, file, format, name]) => ({
 	input,
 	output: { file: "lib/" + file, format, name },
 	context: "this",
-	plugins: [resolve()]
+	plugins: [resolve(), stripTypes]
 }));

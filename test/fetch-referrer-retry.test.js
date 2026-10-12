@@ -12,7 +12,7 @@ globalThis.browser = {
 
 // the background lane retries a 401/403/404 once so that the webRequest listener can put a Referer
 // on the second attempt. The referrer only reaches this module when passReferrerOnError is set:
-// single-file-core/core/index.js computes options.resourceReferrer as
+// single-file-core/core/index.ts computes options.resourceReferrer as
 // `passReferrerOnError && <the directory of the page URL>`, so with the option off it is false and
 // the retry can only ever repeat the first request byte for byte.
 let attempts;
