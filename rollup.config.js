@@ -1,15 +1,15 @@
 // Model-output: Claude Opus 5.5
 
-import { stripTypeScriptTypes } from "node:module";
 import resolve from "@rollup/plugin-node-resolve";
+import { stripTypes } from "single-file-core/strip-types.js";
 
-// single-file-core is TypeScript limited to erasable syntax, so blanking out its types is enough
-// and leaves every line and column where it was
-const stripTypes = {
+// single-file-core is TypeScript limited to erasable syntax, and removes its own types: without a
+// trace, which matters for the functions it pastes into saved pages
+const stripCoreTypes = {
 	name: "strip-types",
 	transform(code, id) {
 		if (id.endsWith(".ts")) {
-			return { code: stripTypeScriptTypes(code), map: null };
+			return { code: stripTypes(code), map: null };
 		}
 	}
 };
@@ -41,5 +41,5 @@ export default BUNDLES.map(([input, file, format, name]) => ({
 	input,
 	output: { file: "lib/" + file, format, name },
 	context: "this",
-	plugins: [resolve(), stripTypes]
+	plugins: [resolve(), stripCoreTypes]
 }));
