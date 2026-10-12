@@ -16,7 +16,7 @@ For security purposes, browsers block web extensions on certain domains. This pr
 These sites require the HTTP header "referer" to be present in order to download images.  For privacy reasons, this feature is not enabled by default in SingleFile. To enable it, you need to check the option "Network > pass "Referer" header after a cross-origin request error".
 
 ## Why don't interactive elements like folding titles, dynamic maps or carousels work properly in saved pages?
-These elements need JavaScript to work properly. By default, SingleFile removes scripts because they can alter the rendering and there is no guarantee they will work offline. However, you can save them by unchecking the option "Network > blocked resources > scripts", and optionally  unchecking "HTML Content > remove hidden elements", unchecking "Stylesheets > remove unused styles", and checking the option "HTML content > save raw page".
+These elements need JavaScript to work properly. By default, SingleFile removes scripts because they can alter the rendering and there is no guarantee they will work offline. However, you can save them by unchecking the option "Network > blocked resources > scripts", and optionally unchecking "Stylesheets > remove unused styles", and checking the option "HTML content > save raw page".
 
 ## Why isn't the infobar displayed / Why cannot I save a page from the filesystem in Chrome?
 By default, Chrome extensions are not allowed to access to pages stored on the filesystem. Therefore, you must enable the option "Allow access to file URLs" in the extension page to display the infobar when viewing a saved page, or to save a page stored on the filesystem.
@@ -36,7 +36,6 @@ The permissions requested by SingleFile are defined in the [manifest.json](https
 
 ## SingleFile is slow on my computer/tablet/phone, can it run faster?
 The default configuration of SingleFile is optimized to produce small pages. This can sometimes slow down the save process considerably. Below are the options you can disable to save time and CPU.
- - HTML content > remove hidden elements
  - Stylesheets > remove unused styles
 
 You can also disable the options below. Some resources (e.g. images, frames) on the page may be missing though.

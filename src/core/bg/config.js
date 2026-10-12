@@ -70,7 +70,7 @@ const DEPRECATED_OPTION_NAMES = {
 };
 
 const DEFAULT_CONFIG = {
-	removeHiddenElements: true,
+	removeHiddenElements: false,
 	removedElementsSelector: "",
 	removeUnusedStyles: true,
 	removeUnusedFonts: true,
