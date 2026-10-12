@@ -3,13 +3,13 @@
 import resolve from "@rollup/plugin-node-resolve";
 import { stripTypes } from "single-file-core/strip-types.js";
 
-// single-file-core is TypeScript limited to erasable syntax, and removes its own types: without a
-// trace, which matters for the functions it pastes into saved pages
+// single-file-core is TypeScript limited to erasable syntax, whose types its stripTypes removes
+// with the blanks they would leave; the code moves, so warnings point into the stripped code
 const stripCoreTypes = {
 	name: "strip-types",
 	transform(code, id) {
 		if (id.endsWith(".ts")) {
-			return { code: stripTypes(code), map: null };
+			return { code: stripTypes(code), map: { mappings: "" } };
 		}
 	}
 };
