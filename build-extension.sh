@@ -5,9 +5,9 @@ if ! command -v zip &> /dev/null; then
     exit 1
 fi
 
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile || exit 1
 
-./build.sh
+./build.sh || exit 1
 
 rm -f singlefile-extension-source.zip
 zip -r singlefile-extension-source.zip README-BUILD.md manifest.json package.json pnpm-lock.yaml _locales src rollup.config.js eslint.config.mjs build-extension.sh build.sh
