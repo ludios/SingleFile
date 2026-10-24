@@ -3,13 +3,8 @@
 # Don't edit the generated sections here: change the options below or the template, then run `clank-right update .` in this repo.
 # Only the options below and the sections between "Thoughts for when there is programming involved" and "After making changes" are this project's own; every other section is overwritten.
 
-languages = []
-checks    = []
-
-[extra]
-environment = "npm is a stub on this machine; use pnpm, npx, or bun."
-code_conventions = "This repository is a fork of upstream SingleFile, and changes should stay upstreamable: where the rules above differ from the surrounding upstream code (camelCase names, sparse comments, the style in `eslint.config.mjs`), follow the upstream code."
-checks = "The page-capture engine is `single-file-core`, linked from `../single-file-core`: change it there, as commits on its `prime` branch, and run its tests there with `deno run --allow-read --allow-run test/run.ts` (they pin happy-dom 20.14.5, so install with `pnpm install --config.resolution-mode=lowest-direct --config.lockfile=false`). The bundles in `lib/` are not committed; `./build.sh` rebuilds them from `src/` and single-file-core. Then run:\n\n\tnode --test\n\tpnpm exec eslint src"
+languages   = ["javascript"]
+conventions = "upstream"
 -->
 
 # Environment
@@ -94,6 +89,17 @@ Try writing a function in different ways and see which version is better.
 Sometimes a program can log or assert to generate interesting observations which feed into further development of the program. We do our own science on the outputs later to improve the program.
 
 When there are multiple good ways to implement something, especially involving state or the definition of a type: please ask the user. User loves AskUserQuestion.
+
+# This fork
+
+This repository is a fork of upstream SingleFile, and changes should stay upstreamable: follow the surrounding upstream code's style (camelCase names, sparse comments, the style in `eslint.config.mjs`).
+
+# Before committing
+
+The page-capture engine is `single-file-core`, linked from `../single-file-core`: change it there, as commits on its `prime` branch, and run its tests there with `deno run --allow-read --allow-run test/run.ts` (they pin happy-dom 20.14.5, so install with `pnpm install --config.resolution-mode=lowest-direct --config.lockfile=false`). The bundles in `lib/` are not committed; `./build.sh` rebuilds them from `src/` and single-file-core. Then run:
+
+	node --test
+	pnpm exec eslint src
 
 # After making changes
 
