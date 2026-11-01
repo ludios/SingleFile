@@ -416,6 +416,9 @@ async function downloadCompressedContent(message, tab) {
 					infobarPositionLeft: message.infobarPositionLeft,
 					infobarPositionRight: message.infobarPositionRight
 				});
+				if (!response) {
+					throw new Error("upload_cancelled");
+				}
 			}
 			if (message.bookmarkId && message.replaceBookmarkURL && response && response.url) {
 				await bookmarks.update(message.bookmarkId, { url: response.url });
