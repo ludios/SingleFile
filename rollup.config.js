@@ -1,5 +1,3 @@
-// Model-output: Claude Opus 5.5
-
 import resolve from "@rollup/plugin-node-resolve";
 import { stripTypes } from "single-file-core/strip-types.js";
 

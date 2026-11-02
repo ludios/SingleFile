@@ -1,4 +1,3 @@
-// Model-output: Claude Opus 5.5
 // What a save in src/core/content/content.js does when collecting the frames or loading the
 // deferred content fails: processPage waits for both inside promises that a cancel can also
 // settle, and the failure has to come out of them so that savePage reports it and the save ends.
