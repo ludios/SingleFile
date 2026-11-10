@@ -24,6 +24,7 @@ const BUNDLES = [
 	["single-file-core/vendor/zip/zip.min.js", "single-file-zip.min.js", "es"],
 	["single-file-core/single-file-archive.ts", "single-file-archive.js", "es"],
 	["single-file-core/single-file-editor-helper.ts", "single-file-extension-editor-helper.js", "umd", "singlefile"],
+	["single-file-core/single-file-notes.ts", "single-file-notes.js", "iife"],
 	["src/core/content/content-bootstrap.js", "single-file-extension-bootstrap.js", "iife"],
 	["src/core/content/content-frames.js", "single-file-extension-frames.js", "iife"],
 	["src/index.js", "single-file-extension-core.js", "umd", "extension"],
