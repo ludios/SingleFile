@@ -1081,6 +1081,10 @@
 		"message": "Formater la  page pour une meilleure lisibilité",
 		"description": "Title of the button 'Format the page for better readability' in the editor"
 	},
+	"editorEditInfobar": {
+		"message": "Modifier le message de la barre d'information",
+		"description": "Title of the button 'Edit the infobar message' in the editor, also the text of the prompt asking for the message"
+	},
 	"editorCutInnerPage": {
 		"message": "Activer/désactiver la suppression des éléments internes",
 		"description": "Title of the button 'Enable/disable removing of internal elements' in the editor"
