@@ -20,6 +20,7 @@ WOLEET_API_KEY="${WOLEET_API_KEY:-$([ -f .woleet-key ] && cat .woleet-key)}"
 
 rm -rf .staging
 mkdir .staging
+trap 'rm -rf .staging' EXIT
 cp manifest.json .staging/
 cp -R lib _locales src .staging
 
@@ -46,5 +47,3 @@ fi
 # whether identity.launchWebAuthFlow is usable (it is not on Firefox for Android,
 # which supports neither that method nor the windows API it relies on).
 (cd .staging && zip -r ../singlefile-extension-firefox.zip manifest.json lib _locales src) || exit 1
-
-rm -rf .staging
