@@ -1,4 +1,4 @@
-`manifest.json` is MV2 (upstream ships MV3 for Chrome from a separate SingleFile-MV3 repo). Google Chrome refuses MV2 ("unsupported manifest version"; seen in 155 and 158, no flag left). ungoogled-chromium keeps MV2 via its `patches/core/ungoogled-chromium/extensions-manifestv2.patch`, which is what the user loads this into.
+`manifest.json` is MV2 (upstream ships MV3 for Chrome from a separate SingleFile-MV3 repo). Google Chrome refuses MV2 ("unsupported manifest version"; seen in 155 and 158, no flag left). ungoogled-chromium keeps MV2 via its `patches/core/ungoogled-chromium/extensions-manifestv2.patch`, which is useful for testing this repo there, but the user's Chromium and Chrome run ../SingleFile-MV3.
 
 Chromium validates the `suggested_key` of every platform, not only the current one, and rejects any Ctrl+Alt combination (`ui::Command::ParseImpl`, `allow_ctrl_alt = false`). So the Firefox-on-Linux `"linux": "Ctrl+Alt+S"` lives only in the Firefox zip's manifest, added by `build-extension.sh` (14ad1d6b00ee); upstream has it in `manifest.json`.
 
