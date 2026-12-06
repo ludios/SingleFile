@@ -10,7 +10,7 @@ pnpm install --frozen-lockfile || exit 1
 ./build.sh || exit 1
 
 rm -f singlefile-extension-source.zip
-zip -r singlefile-extension-source.zip README-BUILD.md manifest.json package.json pnpm-lock.yaml _locales src rollup.config.js eslint.config.mjs build-extension.sh build.sh
+zip -r singlefile-extension-source.zip README-BUILD.md manifest.json package.json pnpm-lock.yaml _locales src rollup.config.js eslint.config.mjs build-extension.sh build.sh || exit 1
 
 rm -f singlefile-extension-firefox.zip
 
@@ -45,6 +45,6 @@ fi
 # forceWebAuthFlow is no longer patched here: gdrive.js now detects at runtime
 # whether identity.launchWebAuthFlow is usable (it is not on Firefox for Android,
 # which supports neither that method nor the windows API it relies on).
-(cd .staging && zip -r ../singlefile-extension-firefox.zip manifest.json lib _locales src)
+(cd .staging && zip -r ../singlefile-extension-firefox.zip manifest.json lib _locales src) || exit 1
 
 rm -rf .staging
