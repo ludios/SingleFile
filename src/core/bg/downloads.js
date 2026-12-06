@@ -181,7 +181,9 @@ async function downloadTabPage(message, tab) {
 			contents = [message.content];
 		}
 		if (!message.truncated || message.finished) {
-			await downloadContent(new Blob(contents, { type: message.mimeType }), tab, tab.incognito, message);
+			// joined first: a part can end between the two halves of a surrogate pair, which would each
+			// be encoded as U+FFFD
+			await downloadContent(new Blob([contents.join("")], { type: message.mimeType }), tab, tab.incognito, message);
 		}
 	}
 	return {};
