@@ -115,7 +115,7 @@ When there are multiple good ways to implement something, especially involving s
 
 # This fork
 
-This repository is a fork of upstream SingleFile, and changes should stay upstreamable: follow the surrounding upstream code's style (camelCase names, sparse comments, the style in `eslint.config.mjs`).
+This repository is a fork of upstream SingleFile, and changes should stay upstreamable: follow the surrounding upstream code's style (camelCase names, sparse comments, the style in `eslint.config.mjs`). Its build is for Firefox; `../SingleFile-MV3` (branch `prime`) is the fork of the Manifest V3 build, used in Chrome and Chromium, and most changes to the extension belong in both, ported with the same subject.
 
 # Before committing
 
