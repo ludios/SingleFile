@@ -23,6 +23,16 @@ mkdir .staging
 cp manifest.json .staging/
 cp -R lib _locales src .staging
 
+# Ctrl+Shift+Y opens the downloads in Firefox on Linux. Chrome refuses to load
+# a manifest suggesting a Ctrl+Alt shortcut, even for another platform, so the
+# replacement shortcut is added to the Firefox manifest only
+node -e '
+const fs = require("fs");
+const manifest = JSON.parse(fs.readFileSync(".staging/manifest.json", "utf8"));
+manifest.commands["save-selected-tabs"].suggested_key.linux = "Ctrl+Alt+S";
+fs.writeFileSync(".staging/manifest.json", JSON.stringify(manifest, null, "\t"));
+' || exit 1
+
 if [ -n "$WOLEET_API_KEY" ]; then
     sed -i.bak "s|WOLEET_API_KEY_PLACEHOLDER|$WOLEET_API_KEY|" .staging/src/lib/woleet/woleet.js .staging/lib/single-file-extension-background.js
     rm -f .staging/src/lib/woleet/woleet.js.bak .staging/lib/single-file-extension-background.js.bak
