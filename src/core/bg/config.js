@@ -671,7 +671,7 @@ async function getOptions(url, autoSave) {
 }
 
 async function getProfileOptions(profileName) {
-	const options = Object.assign({ profileName, applicationVersion: EXTENSION_VERSION, applicationCommit: EXTENSION_COMMIT, coreCommit: CORE_COMMIT }, await getProfile(profileName));
+	const options = Object.assign({ profileName }, await getProfile(profileName), { applicationVersion: EXTENSION_VERSION, applicationCommit: EXTENSION_COMMIT, coreCommit: CORE_COMMIT });
 	if (!BACKGROUND_SAVE_SUPPORTED) {
 		options.backgroundSave = false;
 	}
