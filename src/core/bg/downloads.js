@@ -40,6 +40,7 @@ import { MCP } from "./../../lib/mcp/mcp.js";
 import { download } from "./download-util.js";
 import * as yabson from "./../../lib/yabson/yabson.js";
 import { RestFormApi } from "../../lib/../lib/rest-form-api/index.js";
+import { setChecksum } from "single-file-core/modules/checksum.ts";
 
 const partialContents = new Map();
 const tabData = new Map();
@@ -207,7 +208,8 @@ async function downloadContent(blob, tab, incognito, message) {
 				ui.onEdit(tabId);
 				await editor.open({ tabIndex: tab.index + 1, filename: message.filename, content: await blob.text(), url: message.originalUrl });
 			} else if (message.saveToClipboard) {
-				message.content = await blob.text();
+				// text() drops the byte order mark, which the checksum of the page covered
+				message.content = setChecksum(await blob.text());
 				saveToClipboard(message);
 			} else if (message.saveWithWebDAV) {
 				response = await saveWithWebDAV(message.taskId, encodeSharpCharacter(message.filename), blob, message.webDAVURL, message.webDAVUser, message.webDAVPassword, { filenameConflictAction: message.filenameConflictAction, prompt });
@@ -236,7 +238,7 @@ async function downloadContent(blob, tab, incognito, message) {
 			} else if (message.saveWithCompanion) {
 				await companion.save({
 					filename: message.filename,
-					content: await blob.text(),
+					content: setChecksum(await blob.text()),
 					title: message.title,
 					url: message.originalUrl,
 					filenameConflictAction: message.filenameConflictAction

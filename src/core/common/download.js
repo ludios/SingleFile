@@ -23,6 +23,7 @@
 
 /* global browser, document, URL, Blob, MouseEvent, setTimeout, open, navigator, File, setInterval, clearInterval */
 
+import { setChecksum } from "single-file-core/modules/checksum.ts";
 import * as yabson from "./../../lib/yabson/yabson.js";
 import * as ui from "./../../ui/content/content-ui.js";
 import { getSharePageBar, setLabels } from "./../../ui/common/common-content-ui.js";
@@ -56,7 +57,8 @@ export {
 
 async function downloadPage(pageData, options) {
 	if (options.includeBOM && typeof pageData.content == "string") {
-		pageData.content = "\ufeff" + pageData.content;
+		// the checksum of the page covers the byte order mark
+		pageData.content = setChecksum("\ufeff" + pageData.content);
 	}
 	const embeddedImage = options.embeddedImage;
 	const message = {
