@@ -6,7 +6,7 @@ Run:
 
     ./build-extension.sh
 
-The script runs `pnpm install`, which links `../single-file-core`, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip` and `singlefile-extension-chromium-mv2.zip`. To rebuild only the `lib` folder, run `./build.sh`.
+The script runs `pnpm install`, which links `../single-file-core`, builds the `lib` folder with rollup, and produces `singlefile-extension-firefox.zip`. To rebuild only the `lib` folder, run `./build.sh`.
 
 ## Difference with the published package
 
