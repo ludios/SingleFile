@@ -1,0 +1,1 @@
+`ai-code-reviews/` holds a Sept 2026 serialization/perf audit of SingleFile and single-file-core (against core 1.5.121) and the per-change reviews since. Check there before re-deriving findings. An older review there (claude.md plus patches 0001-0005 against core 1.5.84) was never applied.
